@@ -34,7 +34,7 @@ DevPanel 是本地项目运行面板。当前版本为 v0.4.1，包含服务管�
 DEVPANEL_HOME="$PWD/.devpanel-dev/mac-check" apps/mac/scripts/bundle.sh
 ```
 
-需要支持 Swift 6 的 Xcode 工具链；脚本生成 release 构建并进行本机 ad-hoc 签名，产物为 `apps/mac/build/DevPanel.app`，默认版本 `0.4.1`，可用 `VERSION=0.4.2-dev` 覆盖。脚本不启动 App、daemon 或项目，不复制到 `/Applications`，也不做发行公证。
+需要支持 Swift 6 的 Xcode 工具链；脚本生成 release 构建并进行本机 ad-hoc 签名，产物为 `apps/mac/build/DevPanel.app`，默认版本 `0.4.4`，可用 `VERSION=0.4.4-dev` 覆盖。脚本不启动 App、daemon 或项目，不复制到 `/Applications`，也不做发行公证。
 
 登录自启、安装 CLI、替换稳定版和复制 App 到“应用程序”均由用户在升级时选择。开发过程中不运行默认位置的 `setup:cli`、`daemon install` 或稳定版 CLI。
 

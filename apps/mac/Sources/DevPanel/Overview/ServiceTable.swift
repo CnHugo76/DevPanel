@@ -346,7 +346,10 @@ struct ServiceRow: View {
 
     private var serviceOrderMenu: some View {
         Group {
-            Toggle("跟随项目启停", isOn: Binding(get: { service.followProject != false }, set: setFollowing))
+            Toggle("跟随项目启停", isOn: Binding(
+                get: { service.followProject != false },
+                set: { enabled in setFollowing(enabled) }
+            ))
                 .disabled(stale || savingScope || !model.supportsProjectScope)
             Button("查看配置文件…") { filesPresented = true }
             Divider()
