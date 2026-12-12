@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +11,20 @@ import { startServer } from "../src/server.ts";
 import { terminal } from "../src/manager.ts";
 import { limits, sleep } from "../src/storage.ts";
 import { stopFixtureProcesses } from "./helpers/cleanup.ts";
+
+test("concurrent close callers wait for persistence and discovery cleanup", async () => {
+  const home = await mkdtemp(join(tmpdir(), "dp-close-"));
+  const server = await startServer(home, 0);
+  const first = server.close();
+  try {
+    await server.close();
+    assert.equal(existsSync(join(home, "daemon.json")), false);
+    assert.equal(existsSync(server.socketPath), false);
+  } finally {
+    await first;
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 for (const client of ["ui", "cli"] as const)
   test(`${client} shutdown 绕过锁定且不产生暂停，已有暂停保持`, async (t) => {

@@ -157,12 +157,10 @@ export async function startServer(
     codes = new Map<string, number>();
   const socketPath = join(home, "run/devpanel.sock");
   let httpPort = port;
-  let closing = false;
+  let closing: Promise<void> | undefined;
   const streams = new Set<ServerResponse>();
   let http: Server, unix: Server;
-  const close = async () => {
-    if (closing) return;
-    closing = true;
+  const closeOnce = async () => {
     for (const stream of streams) stream.end();
     await manager.close();
     for (const server of [http, unix]) {
@@ -173,6 +171,8 @@ export async function startServer(
     rmSync(socketPath, { force: true });
     release();
   };
+  // Shutdown requests and termination signals must wait for the same final save.
+  const close = () => (closing ??= closeOnce());
   const handler =
     (socket: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
       try {
