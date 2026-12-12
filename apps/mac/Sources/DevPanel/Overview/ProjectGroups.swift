@@ -15,10 +15,29 @@ struct ArrangementHandle: View {
     let label: String
     var symbol = "line.3.horizontal"
     var selected = false
+    var tint: Color?
+
+    private var isService: Bool {
+        if case .service = value { return true }
+        return false
+    }
+
+    private var iconColor: Color {
+        if selected { return Color(nsColor: .alternateSelectedControlTextColor) }
+        if isService { return .white }
+        return tint ?? (symbol == "folder.fill" ? Color(nsColor: .systemCyan) : Theme.text2)
+    }
+
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: symbol == "folder.fill" ? 16 : 12))
-            .foregroundStyle(selected ? Color(nsColor: .alternateSelectedControlTextColor) : symbol == "folder.fill" ? Color(nsColor: .systemCyan) : Theme.text2)
+            .font(.system(size: symbol == "folder.fill" ? 16 : 12, weight: isService ? .semibold : .regular))
+            .foregroundStyle(iconColor)
+            .background {
+                if isService, !selected, let tint {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(tint.gradient).frame(width: 21, height: 21)
+                }
+            }
             .frame(width: 20, height: 24).contentShape(Rectangle())
             .onDrag {
                 let data = (try? JSONEncoder().encode(value)) ?? Data()

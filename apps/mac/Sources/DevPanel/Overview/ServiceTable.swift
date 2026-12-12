@@ -106,18 +106,22 @@ struct ServiceRow: View {
 
     private var compactRow: some View {
         let active = service.currentRun != nil
+        // Leave enough space for the service name beside the fixed action columns.
+        let inlineMetrics = layout.totalWidth >= 1100
         let button = ProjectColumns.button(layout.compact)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                ArrangementHandle(value: .service(project: project.id, service: service.id),
-                    label: "拖动服务 " + service.name, symbol: service.followProject == false ? "link" : "terminal")
+                ServiceHandle(model: model, projectID: project.id, service: service)
                 Button(service.name) { model.openLogs(ref) }
-                    .buttonStyle(.plain).lineLimit(1).help(service.name)
+                    .buttonStyle(.plain).font(.system(size: 12.5)).lineLimit(1).help(service.name)
                 if service.locked == true { Image(systemName: "lock").help("AI 操作已锁定") }
                 Spacer(minLength: 0)
+                if active && inlineMetrics {
+                    resourceUsage(inline: true).padding(.trailing, 14)
+                }
 
                 TimeCell(model: model, rules: service.statusRefresh) { now in
-                    StatusPill(label: service.status(now: now))
+                    StatusPill(label: service.status(now: now), highlighted: true)
                 }.frame(width: ProjectColumns.status, alignment: .leading)
                 if !layout.compact { Color.clear.frame(width: ProjectColumns.profile, height: 1) }
                 Group {
@@ -134,14 +138,16 @@ struct ServiceRow: View {
                     .help("查看配置文件").accessibilityLabel("查看 " + service.name + " 配置文件")
                 actionsCell
             }
-            if active { resourceUsage.padding(.leading, 26).padding(.bottom, 5) }
+            if active && !inlineMetrics {
+                resourceUsage(inline: false).padding(.leading, ProjectColumns.serviceIconAndGap).padding(.bottom, 5)
+            }
             if service.hold != nil { SupervisionNote(model: model, project: project, service: service) }
         }
-        .font(.callout).padding(.leading, 46).frame(minHeight: 32)
+        .font(.callout).padding(.leading, ProjectColumns.serviceIndent(layout.compact)).frame(minHeight: 39)
     }
 
-    private var resourceUsage: some View {
-        ResourceUsageLabel {
+    private func resourceUsage(inline: Bool) -> some View {
+        ResourceUsageLabel(inline: inline) {
             Metrics.currentSample(service, model.serviceStats(project.id, service.id))?.sample
         }
     }
@@ -194,7 +200,7 @@ struct ServiceRow: View {
     private var nameCell: some View {
         let paramChanged = model.hasPendingParams(project.id, service.id)
         return HStack(spacing: 9) {
-            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)", symbol: "terminal")
+            ServiceHandle(model: model, projectID: project.id, service: service)
             ServiceIdentityMark(color: Theme.process(ProcessPalette.index(of: service.id, in: project)))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {

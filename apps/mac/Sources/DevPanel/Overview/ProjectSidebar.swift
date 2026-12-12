@@ -45,11 +45,11 @@ struct ProjectSidebar: View {
             }
         }
         List(selection: selection) {
-            category("全部项目", icon: "square.grid.2x2", destination: .state(.all), count: model.projects.count)
-            category("运行中", icon: "play.circle", destination: .state(.running),
+            category("全部项目", icon: "square.grid.2x2.fill", destination: .state(.all), count: model.projects.count)
+            category("运行中", icon: "play.circle.fill", tint: Theme.green, destination: .state(.running),
                      count: model.projects.filter { ProjectControls($0).hasActive }.count)
-            category("未运行", icon: "stop.circle", destination: .state(.stopped))
-            category("需要处理", icon: "exclamationmark.triangle", destination: .state(.attention),
+            category("未运行", icon: "stop.circle.fill", tint: .gray, destination: .state(.stopped))
+            category("需要处理", icon: "exclamationmark.triangle.fill", tint: Theme.amber, destination: .state(.attention),
                      count: issues.count)
 
             if !pinned.isEmpty {
@@ -74,15 +74,14 @@ struct ProjectSidebar: View {
         .lineLimit(1)
     }
 
-    private func category(_ name: String, icon: String, destination: Destination, count: Int = 0) -> some View {
+    private func category(_ name: String, icon: String, tint: Color = Theme.accent, destination: Destination, count: Int = 0) -> some View {
         let selected = selection.wrappedValue == destination
-        let foreground = selected ? Color(nsColor: .alternateSelectedControlTextColor) : Theme.text
         return Label {
-            Text(name).foregroundStyle(foreground)
+            Text(name)
         } icon: {
-            Image(systemName: icon).foregroundStyle(selected ? foreground : Theme.accent)
+            Image(systemName: icon).foregroundStyle(selected ? Color.primary : tint)
         }
-        .badge(count > 0 ? Text(String(count)).foregroundColor(selected ? foreground : Theme.text2) : nil)
+        .badge(count)
         .tag(destination)
     }
 

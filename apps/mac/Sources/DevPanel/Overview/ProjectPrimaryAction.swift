@@ -15,6 +15,7 @@ struct ProjectControlsBar: View {
             control(.stop, title: "停止", symbol: "stop.fill", tint: Theme.red)
         }
         .fixedSize()
+        .background(Theme.graySoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func control(_ action: ActionKind, title: String, symbol: String, tint: Color) -> some View {
@@ -83,7 +84,7 @@ struct ProjectWebLinks: View {
             if choices.count == 1, let first = choices.first {
                 Button { openURL(first.url) } label: {
                     HStack(spacing: 3) {
-                        Text(first.title).lineLimit(1).truncationMode(.middle)
+                        Text(first.title).fontWeight(.semibold).monospacedDigit().lineLimit(1).truncationMode(.middle)
                         Image(systemName: "arrow.up.right").font(.caption2)
                     }
                 }.buttonStyle(.plain).foregroundStyle(Theme.accent2).help(first.url.absoluteString)

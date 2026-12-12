@@ -52,7 +52,7 @@ struct OverviewView: View {
                             UngroupedDropArea(organization: prefs.organization, projects: model.projects)
                         }
                     }
-                    .listStyle(.inset(alternatesRowBackgrounds: list.otherCount + list.pinned.count >= 8))
+                    .listStyle(.inset)
                     .environment(\.defaultMinListRowHeight, 32)
                     .overlay {
                         if list.pinned.isEmpty && list.sections.isEmpty {
@@ -86,7 +86,7 @@ struct OverviewView: View {
                 // The system reserves space for a legacy scrollbar only when needed.
                 if width > 0 { rowWidth = width }
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
+            .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
             .listRowSeparator(.hidden)
             .id(item.id)
     }
@@ -96,6 +96,8 @@ struct OverviewView: View {
 enum ProjectColumns {
     static let status: CGFloat = 144
     static let profile: CGFloat = 84
+    static func serviceIndent(_ compact: Bool) -> CGFloat { compact ? 24 : 46 }
+    static let serviceIconAndGap: CGFloat = 26
     static func web(_ compact: Bool) -> CGFloat { compact ? 66 : 94 }
     static func button(_ compact: Bool) -> CGFloat { compact ? 28 : 36 }
 }
@@ -115,9 +117,9 @@ private struct ProjectColumnHeadings: View {
             }
             Color.clear.frame(width: 28, height: 1)
         }
-        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         .lineLimit(1)
-        .frame(height: 28)
+        .frame(height: 30)
     }
 }
 

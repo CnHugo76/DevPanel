@@ -45,6 +45,7 @@ extension View {
 struct StatusPill: View {
     let label: StatusLabel
     var compact = false
+    var highlighted = false
     @Environment(\.isStale) private var stale
 
     var body: some View {
@@ -52,6 +53,8 @@ struct StatusPill: View {
         HStack(spacing: compact ? 4 : 6) {
             Circle().fill(tone == .gray ? Theme.text3 : Theme.colors(tone).fg)
                 .frame(width: 6, height: 6).accessibilityHidden(true)
+                .padding(highlighted ? 4 : 0)
+                .background(highlighted ? Theme.colors(tone).bg : .clear, in: Circle())
             Text(label.text).lineLimit(1).truncationMode(.tail)
         }
         .font(compact ? .caption : .callout)
@@ -196,9 +199,10 @@ struct PortChipView: View {
             NSWorkspace.shared.open(targetURL ?? chip.url)
         } label: {
             HStack(spacing: 3) {
-                Text("\(String(chip.port)) ↗")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(stale ? Theme.text2 : Theme.accent2)
+                Text(String(chip.port))
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
                 if chip.lan {
                     if shortLAN {
                         Circle().fill(Theme.amber).frame(width: 4, height: 4)
@@ -209,8 +213,9 @@ struct PortChipView: View {
                     }
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
+            .foregroundStyle(stale ? Theme.text2 : Theme.accent2)
+            .padding(.horizontal, shortLAN ? 4 : 5)
+            .padding(.vertical, 3)
             .background(stale ? Theme.graySoft : Theme.accentSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .fixedSize()
         }
@@ -225,6 +230,7 @@ struct PortChipView: View {
 
 /// Read the sample here so live updates only invalidate this label.
 struct ResourceUsageLabel: View {
+    var inline = false
     let sample: () -> ResourceSample?
     @Environment(\.isStale) private var stale
 
@@ -232,16 +238,24 @@ struct ResourceUsageLabel: View {
         let sample = sample()
         let cpu = Metrics.cpu(sample, active: true)
         let mem = Metrics.memory(sample, active: true)
-        HStack(spacing: 4) {
-            Text("CPU").foregroundStyle(Theme.text2)
-            value(cpu).help(cpu.help ?? "")
-            Text("· 内存").foregroundStyle(Theme.text2)
-            value(mem).help(mem.help ?? "")
-            if cpu.partial || mem.partial {
-                Text("部分").font(.system(size: 10)).foregroundStyle(Theme.amber)
+        HStack(spacing: inline ? 12 : 6) {
+            HStack(spacing: 5) {
+                Text("CPU").foregroundStyle(Theme.text2)
+                value(cpu).help(cpu.help ?? "")
             }
+            .frame(minWidth: inline ? 83 : nil, alignment: .leading)
+            Rectangle().fill(Theme.line2).frame(width: 1, height: 10)
+            HStack(spacing: 5) {
+                Text("内存").foregroundStyle(Theme.text2)
+                value(mem).help(mem.help ?? "")
+                if cpu.partial || mem.partial {
+                    Text("部分").font(.system(size: 10)).foregroundStyle(Theme.amber)
+                }
+            }
+            // Reserve space for the RSS fallback and partial-sample marker without moving CPU.
+            .frame(minWidth: inline ? 144 : nil, alignment: .leading)
         }
-        .font(.system(size: 12))
+        .font(.system(size: 11.5))
         .monospacedDigit()
         .lineLimit(1)
         .fixedSize()
@@ -251,7 +265,7 @@ struct ResourceUsageLabel: View {
 
     private func value(_ m: MetricText) -> some View {
         Text(m.text)
-            .fontWeight(m.kind == .value ? .semibold : .regular)
+            .fontWeight(m.kind == .value ? .medium : .regular)
             .foregroundStyle(m.kind == .value && !stale ? Theme.text : Theme.text3)
     }
 }

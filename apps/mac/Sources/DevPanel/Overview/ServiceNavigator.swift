@@ -138,7 +138,7 @@ private struct ServiceNavigationRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)", symbol: independent ? "link" : "terminal", selected: model.selection == ref)
+            ServiceHandle(model: model, projectID: project.id, service: service, selected: model.selection == ref)
             Text(service.name).lineLimit(1)
             if independent { Text("辅助").font(.caption) }
             Spacer(minLength: 0)

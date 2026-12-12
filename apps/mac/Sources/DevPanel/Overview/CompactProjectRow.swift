@@ -14,6 +14,8 @@ struct CompactProjectRow: View {
     let diagnose: (OverviewDiagnosis) -> Void
 
     @Environment(\.isStale) private var stale
+    @Environment(\.hoverEnabled) private var hoverEnabled
+    @State private var headerHovered = false
     @Environment(OptionPresenter.self) private var options: OptionPresenter?
     @Environment(EditorPresenter.self) private var editor: EditorPresenter?
 
@@ -94,22 +96,26 @@ struct CompactProjectRow: View {
                         }
                     }
                 } else {
-                    let independent = Set(scope.auxiliary.map(\.id))
-                    ForEach(item.services.filter { !independent.contains($0.id) }) { service in
-                        ServiceRow(model: model, project: project, service: service, params: [],
-                                   layout: layout, forceStop: forceStop, simple: true)
-                    }
-                    let auxiliary = item.services.filter { independent.contains($0.id) }
+                    serviceRows(item.services.filter { $0.followProject != false })
+                    let auxiliary = item.services.filter { $0.followProject == false }
                     if !auxiliary.isEmpty {
-                        Text("辅助服务").font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 48).padding(.top, 4)
-                        ForEach(auxiliary) { service in
-                            ServiceRow(model: model, project: project, service: service, params: [],
-                                       layout: layout, forceStop: forceStop, simple: true)
+                        HStack(spacing: 10) {
+                            Text("辅助服务").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text2)
+                            Rectangle().fill(Theme.line2).frame(height: 0.5)
                         }
+                        .padding(.leading, ProjectColumns.serviceIndent(layout.compact))
+                        .padding(.trailing, 10).padding(.vertical, 5)
+                        serviceRows(auxiliary)
                     }
                 }
+            }
+        }
+        .padding(.bottom, collapsed ? 0 : 4)
+        .background {
+            if !collapsed {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Theme.line2, lineWidth: 0.5)
+                    .padding(.horizontal, -6)
             }
         }
         .onChange(of: search) { collapsedSearch = nil }
@@ -136,6 +142,18 @@ struct CompactProjectRow: View {
             let result = try? await client.digest(id)
             guard !Task.isCancelled, result?.runId == id else { return }
             digest = result
+        }
+    }
+
+    private func serviceRows(_ services: [ServiceView]) -> some View {
+        ForEach(services) { service in
+            if service.id != services.first?.id {
+                Rectangle().fill(Theme.line).frame(height: 0.5)
+                    .padding(.leading, ProjectColumns.serviceIndent(layout.compact) + ProjectColumns.serviceIconAndGap)
+                    .padding(.trailing, 10)
+            }
+            ServiceRow(model: model, project: project, service: service, params: [],
+                       layout: layout, forceStop: forceStop, simple: true)
         }
     }
 
@@ -207,7 +225,8 @@ struct CompactProjectRow: View {
                     .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     .frame(width: 16, height: 28).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(collapsed ? "展开" : "折叠")
-            ArrangementHandle(value: .project(project.id), label: "拖动项目 " + project.name, symbol: "folder.fill")
+            ArrangementHandle(value: .project(project.id), label: "拖动项目 " + project.name,
+                              symbol: "folder.fill", tint: collapsed ? .cyan : Theme.accent)
                 .onTapGesture(perform: toggleExpansion)
             Button(action: toggleExpansion) {
                 HStack(spacing: 6) {
@@ -222,15 +241,14 @@ struct CompactProjectRow: View {
                     }
                 }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .font(.body.weight(collapsed ? .regular : .semibold))
+                .font(.system(size: 13, weight: collapsed ? .medium : .semibold))
                 .help(project.root + "\n" + project.id)
                 .accessibilityValue(collapsed ? "已折叠" : "已展开")
                 .accessibilityIdentifier("project-disclosure-" + project.id)
             Button { editingScope = project } label: {
                 HStack(spacing: 6) {
-                    Circle().fill(statusColor)
-                        .frame(width: 7, height: 7)
-                    Text(scope.status).lineLimit(1).layoutPriority(1)
+                    statusIndicator
+                    Text(scope.status).fontWeight(.medium).monospacedDigit().lineLimit(1).layoutPriority(1)
                         .foregroundStyle(scope.hasActive || needsAttention ? Theme.text : Theme.text2)
                     if scope.auxiliaryActive > 0 {
                         Text("辅助运行 \(scope.auxiliaryActive)").foregroundStyle(.secondary)
@@ -255,7 +273,20 @@ struct CompactProjectRow: View {
             ProjectControlsBar(model: model, prefs: prefs, scope: scope, compact: layout.compact)
             more
         }
-        .frame(minHeight: 34)
+        .frame(minHeight: collapsed ? 36 : 40)
+        .background {
+            if collapsed {
+                RoundedRectangle(cornerRadius: 8).fill(headerHovered ? Theme.graySoft : .clear)
+                    .padding(.horizontal, -6)
+            } else {
+                UnevenRoundedRectangle(topLeadingRadius: 11, topTrailingRadius: 11)
+                    .fill(LinearGradient(colors: [Theme.accent.opacity(0.13), Theme.accent.opacity(0.045)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+                    .padding(.horizontal, -6)
+            }
+        }
+        .onHover { headerHovered = hoverEnabled && $0 }
         .contextMenu { projectMenu }
         .modifier(ArrangementDrop { value, after in
             switch value {
@@ -270,6 +301,29 @@ struct CompactProjectRow: View {
             case .service: return false
             }
         })
+    }
+
+    @ViewBuilder private var statusIndicator: some View {
+        let color = stale ? Theme.text2 : statusColor
+        if needsAttention {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(color).frame(width: 14).accessibilityHidden(true)
+        } else if scope.main.isEmpty {
+            Image(systemName: "link").foregroundStyle(Theme.text2)
+                .frame(width: 14).accessibilityHidden(true)
+        } else if scope.hasActive {
+            Circle().strokeBorder(color.opacity(0.2), lineWidth: 2.5)
+                .overlay {
+                    Circle().inset(by: 1.25)
+                        .trim(from: 0, to: CGFloat(scope.running) / CGFloat(scope.main.count))
+                        .stroke(color, lineWidth: 2.5)
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 14, height: 14).accessibilityHidden(true)
+        } else {
+            Image(systemName: "stop.circle").foregroundStyle(Theme.text2)
+                .frame(width: 14).accessibilityHidden(true)
+        }
     }
 
     private var logButton: some View {
