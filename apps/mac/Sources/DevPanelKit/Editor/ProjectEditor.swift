@@ -23,7 +23,20 @@ public final class ProjectEditor {
     }
 
     public nonisolated let mode: Mode
-    public var draft: ProjectDraft
+    public var draft: ProjectDraft {
+        didSet {
+            if !localErrors.isEmpty {
+                localErrors = draft.build(.save).errors
+                if localErrors.isEmpty && notice == .fixFields { notice = nil }
+            }
+            // A directory check for the previous root must not validate the new location.
+            if draft.root != oldValue.root {
+                validateSeq += 1
+                validation = nil
+                lastValidated = nil
+            }
+        }
+    }
     /// The saved project being edited (nil when creating).
     public private(set) var original: Project?
     public private(set) var loadState: LoadState
@@ -80,6 +93,7 @@ public final class ProjectEditor {
     }
 
     private func apply(_ project: Project) {
+        validateSeq += 1
         original = project
         draft = ProjectDraft(config: project.config)
         baseline = draft.build(.validate).config
@@ -188,7 +202,7 @@ public final class ProjectEditor {
     /// `POST /config/validate` with the current form. Skipped while the root is empty or when
     /// nothing changed since the last validation; out-of-order responses are dropped.
     public func validate() async {
-        guard loadState == .loaded, !draft.root.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !isSaving, loadState == .loaded, !draft.root.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let built = draft.build(.validate).config
         guard built != lastValidated else { return }
         lastValidated = built
@@ -198,6 +212,10 @@ public final class ProjectEditor {
         do {
             let result = try await model.validateConfig(built)
             guard seq == validateSeq else { return }
+            guard draft.build(.validate).config == built else {
+                lastValidated = nil
+                return
+            }
             validation = EditorValidation(result: result, sentRows: rows, sentServiceIds: built.services.map(\.id))
         } catch {
             if seq == validateSeq { lastValidated = nil }
@@ -216,6 +234,8 @@ public final class ProjectEditor {
             notice = .fixFields
             return nil
         }
+        validateSeq += 1
+        lastValidated = nil
         isSaving = true
         defer { isSaving = false }
         notice = nil

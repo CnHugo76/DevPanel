@@ -88,8 +88,9 @@ enum InspectorSnapshot {
                 LogTextController.active?.reveal(m)
             }
         }
-        if let up = o.scrollUp, let c = LogTextController.active?.coordinatorForBench {
-            c.scrollUp(by: up)
+        if let up = o.scrollUp {
+            await waitUntil(deadline) { LogTextController.active?.coordinatorForBench?.readyToScroll == true }
+            LogTextController.active?.coordinatorForBench?.scrollUp(by: up)
         }
         let s = model.inspector.logs
         out("logs:    \(s.target.map { Format.shortRunId($0.runId) } ?? "无") · \(Format.count(s.buffer.count)) 行 · \(s.status.ended ? "已结束" : s.status.streaming ? "流已打开" : "未打开")")

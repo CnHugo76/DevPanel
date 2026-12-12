@@ -59,11 +59,14 @@ struct DeleteOptionSheet: View {
     @State private var error: String?
     @State private var busy = false
     @Environment(EditorPresenter.self) private var projectEditor: EditorPresenter?
-    private var current: ParamConfig { project.config.params?.first { $0.key == param.key } ?? param }
+    private var latest: ParamConfig? { project.config.params?.first { $0.key == param.key } }
+    private var current: ParamConfig { latest ?? param }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("删除选项「\(param.label)」？").font(.headline)
-            if OptionRules.blocksInline(current) {
+            if latest == nil {
+                Text("该选项已被删除。").foregroundStyle(.secondary)
+            } else if OptionRules.blocksInline(current) {
                 Text("敏感选项被命令引用，不能将秘密写回命令。请先编辑项目，移除命令中的引用。").foregroundStyle(Theme.amber)
                 Button("编辑项目…") { presenter.sheet = nil; projectEditor?.edit(project.id) }
             } else if !(current.usedBy ?? []).isEmpty {
@@ -78,14 +81,16 @@ struct DeleteOptionSheet: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: CGFloat(min(230, max(60, (current.usedBy ?? []).count * 70))))
             } else { Text("此选项没有被引用，删除不影响命令。") }
-            if let error { Text(error).foregroundStyle(Theme.red) }
+            if latest != nil, let error { Text(error).foregroundStyle(Theme.red) }
             HStack {
                 Spacer()
-                Button("取消") { presenter.sheet = nil }
-                Button((current.usedBy ?? []).isEmpty ? "删除" : "删除并写回", role: .destructive) { Task { await remove() } }
-                    .disabled(busy || !presenter.model.isConnected || OptionRules.blocksInline(current))
+                Button(latest == nil ? "关闭" : "取消") { presenter.sheet = nil }.disabled(busy)
+                if latest != nil {
+                    Button((current.usedBy ?? []).isEmpty ? "删除" : "删除并写回", role: .destructive) { Task { await remove() } }
+                        .disabled(busy || !presenter.model.isConnected || OptionRules.blocksInline(current))
+                }
             }
-        }.font(.system(size: 12.5)).padding(20)
+        }.font(.system(size: 12.5)).padding(20).interactiveDismissDisabled(busy)
     }
     private func highlight(_ segments: [CommandPreview.Segment]) -> AttributedString {
         var result = AttributedString()
@@ -97,6 +102,7 @@ struct DeleteOptionSheet: View {
         return result
     }
     private func remove() async {
+        guard !busy, let current = latest else { return }
         busy = true; defer { busy = false }
         do {
             _ = try await presenter.model.deleteOption(project.id, revision: project.revision, param: current)

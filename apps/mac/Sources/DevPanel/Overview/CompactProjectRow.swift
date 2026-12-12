@@ -251,10 +251,10 @@ struct CompactProjectRow: View {
                     Text(scope.status).fontWeight(.medium).monospacedDigit().lineLimit(1).layoutPriority(1)
                         .foregroundStyle(scope.hasActive || needsAttention ? Theme.text : Theme.text2)
                     if scope.auxiliaryActive > 0 {
-                        Text("辅助运行 \(scope.auxiliaryActive)").foregroundStyle(.secondary)
+                        Text(layout.compact ? "辅 \(scope.auxiliaryActive)" : "辅助运行 \(scope.auxiliaryActive)").foregroundStyle(.secondary)
                             .font(.caption).lineLimit(1).help("单独运行，不随项目启停")
                     }
-                }.font(.callout).frame(width: ProjectColumns.status, alignment: .leading).contentShape(Rectangle())
+                }.font(.callout).frame(width: ProjectColumns.status(layout.compact), alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(stale).help("设置跟随项目启停的服务").staleDimmed()
             if !layout.compact {
                 Text(LaunchProfile.summary(model.params(project.id)) ?? "")

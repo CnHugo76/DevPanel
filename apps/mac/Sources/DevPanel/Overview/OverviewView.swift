@@ -11,6 +11,7 @@ struct OverviewView: View {
     @Environment(EditorPresenter.self) private var editor: EditorPresenter?
     @State private var forceStop: ForceStopTarget?
     @State private var diagnosis: OverviewDiagnosis?
+    @State private var filteredCollapsed = Set<String>()
     @State private var rowWidth: CGFloat = 0
 
     var body: some View {
@@ -33,17 +34,18 @@ struct OverviewView: View {
                             row(item, layout: layout, problems: list.problems[item.id] ?? [])
                         }
                         ForEach(list.sections) { section in
+                            let collapsed = prefs.organization.collapseBinding(section.id, filtering: revealMatches, temporary: $filteredCollapsed)
                             if section.group != nil {
                                 ProjectGroupHeader(organization: prefs.organization, section: section,
-                                    projects: model.projects, searching: revealMatches)
+                                    projects: model.projects, collapsed: collapsed)
                                     .id(section.id)
                             }
-                            if section.group == nil || revealMatches || !prefs.organization.isCollapsed(section.id) {
+                            if section.group == nil || !collapsed.wrappedValue {
                                 ForEach(section.projects) { item in
                                     row(item, layout: layout, problems: list.problems[item.id] ?? [])
                                 }
-                                if section.group != nil && section.members.isEmpty {
-                                    Text("可拖入项目或在分组菜单中添加成员")
+                                if section.group != nil && section.projects.isEmpty {
+                                    Text(section.members.isEmpty ? "可拖入项目或在分组菜单中添加成员" : "匹配的项目已固定在顶部")
                                         .font(.callout).foregroundStyle(.secondary).padding(8)
                                 }
                             }
@@ -60,6 +62,8 @@ struct OverviewView: View {
                                                    systemImage: "magnifyingglass")
                         }
                     }
+                    .onChange(of: query) { filteredCollapsed.removeAll() }
+                    .onChange(of: prefs.overviewFilter) { filteredCollapsed.removeAll() }
                     .onChange(of: editor?.revealGeneration) { _, _ in
                         if let id = editor?.revealProject, let p = model.project(id) { prefs.reveal(p) }
                     }
@@ -94,7 +98,7 @@ struct OverviewView: View {
 
 /// Center the symbols and labels in the same columns at every sidebar width.
 enum ProjectColumns {
-    static let status: CGFloat = 144
+    static func status(_ compact: Bool) -> CGFloat { compact ? 108 : 144 }
     static let profile: CGFloat = 84
     static func serviceIndent(_ compact: Bool) -> CGFloat { compact ? 24 : 46 }
     static let serviceIconAndGap: CGFloat = 26
@@ -107,7 +111,7 @@ private struct ProjectColumnHeadings: View {
     var body: some View {
         HStack(spacing: 6) {
             Text("项目").padding(.leading, 22).frame(maxWidth: .infinity, alignment: .leading)
-            Text("应用状态").frame(width: ProjectColumns.status, alignment: .leading)
+            Text("应用状态").frame(width: ProjectColumns.status(compact), alignment: .leading)
             if !compact {
                 Text("下次启动").frame(width: ProjectColumns.profile, alignment: .leading)
             }

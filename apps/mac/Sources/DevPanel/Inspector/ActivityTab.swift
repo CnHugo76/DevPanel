@@ -89,7 +89,8 @@ struct ActivityTab: View {
                     }
                 }
             }
-            Text(entry.at).font(.system(size: 10.5)).foregroundStyle(Theme.text3)
+            Text(Timestamps.date(entry.at).map { Format.dateTime($0, now: model.displayNow(Date())) } ?? entry.at)
+                .font(.system(size: 11)).foregroundStyle(Theme.text2).help(entry.at)
             if let changes = entry.detail["changes"]?.arrayValue, !changes.isEmpty {
                 DisclosureGroup("配置差异（\(changes.count) 项）", isExpanded: Binding(get: { expanded.contains(entry.id) }, set: { if $0 { expanded.insert(entry.id) } else { expanded.remove(entry.id) } })) {
                     ForEach(Array(changes.enumerated()), id: \.offset) { _, change in

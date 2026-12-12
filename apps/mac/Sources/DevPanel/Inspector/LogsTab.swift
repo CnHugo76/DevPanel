@@ -405,16 +405,20 @@ struct RunPicker: View {
 
     var body: some View {
         let now = model.displayNow(Date())
-        Picker("选择运行", selection: Binding(get: { viewedId }, set: { id in
+        let menu = runs.count > 3
+        let picker = Picker("选择运行", selection: Binding(get: { viewedId }, set: { id in
             if let id { model.chooseRun(id, for: ref) }
         })) {
             ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
                 let isCurrent = run.id == currentId
                 let title = RunLabels.title(index: index, isCurrent: isCurrent)
-                Text(title).tag(Optional(run.id))
-                    .help(title + " · " + run.rangeText(now: now) + (isCurrent ? "" : " · " + run.stateText))
+                let detail = title + " · " + run.rangeText(now: now)
+                Text(menu ? detail + " · " + Format.shortRunId(run.id) : title)
+                    .tag(Optional(run.id))
+                    .help(detail + (isCurrent ? "" : " · " + run.stateText))
             }
-        }
-        .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+        }.labelsHidden().controlSize(.small)
+        if menu { picker.pickerStyle(.menu).frame(width: 156) }
+        else { picker.pickerStyle(.segmented).fixedSize() }
     }
 }

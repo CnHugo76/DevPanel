@@ -293,6 +293,10 @@ struct ProjectDraftTests {
             ServiceDraft(serviceId: "api", idAuto: false, name: "B", commandText: "", stopTimeoutText: "abc"),
             ServiceDraft(serviceId: "Bad_ID", idAuto: false, name: "C", commandText: "x", stopTimeoutText: "300"),
         ])
+        draft.services[0].readyKind = "port"
+        draft.services[0].readyTimeoutText = "NaN"
+        #expect(draft.build().errors["services[0].ready.timeoutSec"] != nil)
+        #expect(draft.build(.validate).config.services[0].ready?.timeoutSec == nil)
         draft.root = "relative/path"
         let e = draft.build().errors
         #expect(e["name"] == "项目名称不能为空")

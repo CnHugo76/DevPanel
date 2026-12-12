@@ -48,7 +48,8 @@ struct ProjectSidebar: View {
             category("全部项目", icon: "square.grid.2x2.fill", destination: .state(.all), count: model.projects.count)
             category("运行中", icon: "play.circle.fill", tint: Theme.green, destination: .state(.running),
                      count: model.projects.filter { ProjectControls($0).hasActive }.count)
-            category("未运行", icon: "stop.circle.fill", tint: .gray, destination: .state(.stopped))
+            category("未运行", icon: "stop.circle.fill", tint: .gray, destination: .state(.stopped),
+                     count: model.projects.filter { ProjectControls($0).allStopped }.count)
             category("需要处理", icon: "exclamationmark.triangle.fill", tint: Theme.amber, destination: .state(.attention),
                      count: issues.count)
 

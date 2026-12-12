@@ -14,6 +14,7 @@ public struct ProjectControls: Sendable {
 
     public var running: Int { main.filter { $0.state == .running }.count }
     public var auxiliaryActive: Int { auxiliary.filter { $0.state.isActive }.count }
+    public var allStopped: Bool { !main.isEmpty && main.allSatisfy { $0.state.isStartable } }
     public var hasActive: Bool { main.contains { $0.state.isActive } }
 
     public var status: String {

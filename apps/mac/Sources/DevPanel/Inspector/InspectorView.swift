@@ -22,7 +22,7 @@ struct InspectorView: View {
             .task(id: LogKey(ref: ref, run: model.viewedRunId(for: ref))) {
                 model.syncLogSession()
             }
-            .task(id: RunsKey(service: service, connected: model.isConnected)) {
+            .task(id: RunsKey(ref: ref, service: service, connected: model.isConnected)) {
                 await model.refreshRuns(ref)
             }
             .onChange(of: model.isConnected) { _, connected in
@@ -53,12 +53,14 @@ struct InspectorView: View {
 
     /// Refetch the run list when a run starts or ends.
     private struct RunsKey: Hashable {
+        var ref: ServiceRef
         var current: RunID?
         var last: RunID?
         var lastEnded: Timestamp?
         var connected: Bool
 
-        init(service: ServiceView, connected: Bool) {
+        init(ref: ServiceRef, service: ServiceView, connected: Bool) {
+            self.ref = ref
             current = service.currentRun?.id
             last = service.lastRun?.id
             lastEnded = service.lastRun?.endedAt
@@ -139,7 +141,7 @@ struct InspectorHeader: View {
         .sheet(isPresented: $filesPresented) {
             ConfigurationPreview(model: model, project: project, service: service, library: library)
         }
-        .onChange(of: service.id) { info = false }
+        .onChange(of: ServiceRef(project.id, service.id)) { info = false }
     }
 
     private var metadata: some View {

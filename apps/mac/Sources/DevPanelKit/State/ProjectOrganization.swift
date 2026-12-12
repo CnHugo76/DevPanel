@@ -105,7 +105,14 @@ public final class ProjectOrganization {
         for group in saved.groups where !seen.contains(group.id) {
             sections.append(ProjectSection(id: group.id, group: group, projects: [], members: []))
         }
-        sections = sections.filter { q.isEmpty || !$0.projects.isEmpty }
+        sections = sections.filter { section in
+            if q.isEmpty || !section.projects.isEmpty { return true }
+            guard section.members.isEmpty, let group = section.group else { return false }
+            if q.lowercased().hasPrefix("group:") {
+                return group.name.compare(String(q.dropFirst(6)), options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+            }
+            return group.name.localizedStandardContains(q)
+        }
         return ordered(sections, ids: saved.sections, id: \.id)
     }
 

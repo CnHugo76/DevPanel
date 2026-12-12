@@ -33,15 +33,25 @@ public struct ConfigurationFiles: Sendable {
         return result.isEmpty ? nil : result
     }
 
+    // Only expose named configuration modules, never arbitrary JS/TS sources.
+    private static func configModule(_ name: String) -> Bool {
+        let file = name as NSString
+        return ["vite.config", "vitest.config", "next.config", "nuxt.config", "vue.config", "webpack.config"]
+            .contains(file.deletingPathExtension) &&
+            ["js", "ts", "mjs", "cjs", "mts", "cts"].contains(file.pathExtension)
+    }
+
     public static func supported(_ name: String) -> Bool {
         let lower = name.lowercased()
-        return lower == ".env" || lower.hasPrefix(".env.") ||
+        return configModule(lower) || lower == ".env" || lower.hasPrefix(".env.") ||
             ["yml", "yaml", "properties", "toml", "json", "conf", "ini", "xml", "env", "txt"].contains((lower as NSString).pathExtension)
     }
 
     private static func automatic(_ name: String) -> Bool {
         guard supported(name) else { return false }
         let lower = name.lowercased()
+        if configModule(lower) || lower == "package.json" ||
+            (lower.hasPrefix("tsconfig.") || lower.hasPrefix("jsconfig.")) && lower.hasSuffix(".json") { return true }
         return ["application", "bootstrap", ".env", "appsettings", "config"].contains { base in
             lower == base || lower.hasPrefix(base + ".") || lower.hasPrefix(base + "-")
         } || lower.hasSuffix(".properties")
@@ -84,6 +94,13 @@ public struct ConfigurationFiles: Sendable {
         return result
     }
 
+    public static func matchesProfile(_ path: String, profile: String?) -> Bool {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        return (profile ?? "").lowercased().split(separator: ",").contains { value in
+            name.hasPrefix("application-" + value + ".") || name == ".env." + value || name == ".env." + value + ".local"
+        }
+    }
+
     public func discover(pinned: [String], profile: String?, last: String? = nil) -> [String] {
         guard cwd.path == root.path || relative(cwd) != nil else { return [] }
         let base = relative(cwd) ?? ""
@@ -113,7 +130,10 @@ public struct ConfigurationFiles: Sendable {
         let profiles = (profile ?? "").lowercased().split(separator: ",").map(String.init)
         func rank(_ file: String) -> Int {
             let name = (file as NSString).lastPathComponent.lowercased()
-            if profiles.contains(where: { name.hasPrefix("application-" + $0 + ".") }) { return 0 }
+            if profiles.contains(where: { name == ".env." + $0 + ".local" }) { return -1 }
+            if Self.matchesProfile(name, profile: profile) { return 0 }
+            if Self.configModule(name) { return name.hasPrefix("vitest.") ? 3 : 1 }
+            if name == "package.json" { return 3 }
             if name.hasPrefix("application.") { return 1 }
             if name.hasPrefix("application-") { return 2 }
             if name.hasPrefix("bootstrap") { return 3 }

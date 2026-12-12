@@ -153,8 +153,14 @@ struct OptionsTab: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("改动在下次启动时生效").font(.system(size: 11.5)).foregroundStyle(Theme.text3)
+                if model.configFailed(ref.projectId) {
+                    ConfigLoadFailure(model: model, id: ref.projectId)
+                } else if model.currentConfig(ref.projectId) == nil {
+                    ProgressView("配置读取中…").controlSize(.small)
+                }
+                // Keep unsaved edits mounted while a newer revision is loading.
                 if let project = model.configs[ref.projectId] {
+                    Text("改动在下次启动时生效").font(.system(size: 11.5)).foregroundStyle(Theme.text3)
                     let params = (project.config.params ?? []).filter { p in
                         ref.serviceId == "*" || (p.usedBy ?? []).contains { $0.serviceId == ref.serviceId || $0.isProjectLevel }
                     }
@@ -163,9 +169,10 @@ struct OptionsTab: View {
                         ForEach(params) { param in
                             OptionCardContainer(model: model, project: project, param: param)
                         }
-                    }
+                    }.id(project.id).disabled(model.currentConfig(ref.projectId) == nil)
+                    Button("＋ 添加选项") { presenter?.add(ref.projectId) }
+                        .disabled(!model.isConnected || model.currentConfig(ref.projectId) == nil)
                 }
-                Button("＋ 添加选项") { presenter?.add(ref.projectId) }.disabled(!model.isConnected)
             }.padding(14)
         }
     }

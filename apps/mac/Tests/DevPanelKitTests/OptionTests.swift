@@ -80,10 +80,18 @@ import Testing
         await eventually { model.isConnected }
         let param = try #require(initial.config.params?.first { $0.key == "profile" })
         let e = OptionEditor(model: model, project: initial, param: param)
+        var unrelated = fresh
+        unrelated.id = "other"
+        e.synchronize(unrelated)
+        #expect(e.revision == initial.revision)
         e.text = "prod"
+        e.changed()
         #expect(await e.save() == false)
         #expect(e.conflict && e.text == "prod")
         #expect(e.revision == fresh.revision)
+        try await Task.sleep(for: .milliseconds(650))
+        #expect(patches.current == 1, "A pending autosave must never retry a revision conflict")
+
         #expect(await e.save())
         #expect(!e.conflict)
     }

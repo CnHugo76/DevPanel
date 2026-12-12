@@ -73,11 +73,25 @@ struct ArrangementDrop: ViewModifier {
     }
 }
 
+/// Filtering reveals matches without overwriting the normal collapse preferences.
+extension ProjectOrganization {
+    func collapseBinding(_ group: String, filtering: Bool, temporary: Binding<Set<String>>) -> Binding<Bool> {
+        Binding {
+            filtering ? temporary.wrappedValue.contains(group) : self.isCollapsed(group)
+        } set: { collapsed in
+            if !filtering {
+                if collapsed != self.isCollapsed(group) { self.toggleCollapsed(group) }
+            } else if collapsed { temporary.wrappedValue.insert(group) }
+            else { temporary.wrappedValue.remove(group) }
+        }
+    }
+}
+
 struct ProjectGroupHeader: View {
     let organization: ProjectOrganization
     let section: ProjectSection
     let projects: [ProjectView]
-    let searching: Bool
+    @Binding var collapsed: Bool
     var compact = false
     @State private var editing = false
     @State private var removing = false
@@ -86,9 +100,9 @@ struct ProjectGroupHeader: View {
         if let group = section.group {
             HStack(spacing: 6) {
                 ArrangementHandle(value: .group(group.id), label: "拖动分组 \(group.name)")
-                Button { organization.toggleCollapsed(group.id) } label: {
+                Button { collapsed.toggle() } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: organization.isCollapsed(group.id) && !searching ? "chevron.right" : "chevron.down")
+                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                         if !compact { Image(systemName: "folder").foregroundStyle(Theme.accent2) }
                         Text(group.name).font(.system(size: compact ? 12 : 14, weight: .semibold))
@@ -108,7 +122,7 @@ struct ProjectGroupHeader: View {
                     }.contentShape(Rectangle()).frame(minHeight: 30)
                 }.buttonStyle(.plain)
                     .accessibilityLabel(group.name)
-                    .accessibilityValue(organization.isCollapsed(group.id) && !searching ? "已折叠" : "已展开")
+                    .accessibilityValue(collapsed ? "已折叠" : "已展开")
                     .accessibilityIdentifier("group-disclosure-" + group.id)
                 MoreMenu {
                     Button("编辑分组…") { editing = true }
@@ -204,6 +218,7 @@ struct ProjectGroupEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var selected: Set<ProjectID>
+    @State private var filter = ""
 
     init(organization: ProjectOrganization, projects: [ProjectView], group: ProjectGroup? = nil) {
         self.organization = organization
@@ -221,9 +236,14 @@ struct ProjectGroupEditor: View {
                 .accessibilityLabel("分组名称")
             if !name.isEmpty, let error { Text(error).font(.callout).foregroundStyle(Theme.red) }
             Text("包含项目").font(.callout).foregroundStyle(.secondary)
+            let matches = projects.filter { filter.isEmpty || $0.name.localizedStandardContains(filter) || $0.root.localizedStandardContains(filter) }
+            if projects.count > 6 || !filter.isEmpty {
+                TextField("筛选项目名称或目录", text: $filter).textFieldStyle(.roundedBorder)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(projects) { project in
+                    if matches.isEmpty { Text("没有匹配的项目").foregroundStyle(.secondary) }
+                    ForEach(matches) { project in
                         Toggle(isOn: Binding(get: { selected.contains(project.id) }, set: { value in
                             if value { selected.insert(project.id) } else { selected.remove(project.id) }
                         })) {

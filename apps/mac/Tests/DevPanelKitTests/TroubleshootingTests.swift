@@ -24,6 +24,20 @@ struct TroubleshootingTests {
         #expect(ServiceAssessment.make(service)?.nextStep?.contains("不会自动结束进程") == true)
     }
 
+    @Test func comparisonPreservesWorkingDirectorySpellingAndRecognizesTemporaryDirectoryAliases() throws {
+        var run = try Fixture.decode(RunDetail.self, "recorded/run-detail.json")
+        let service = ServiceConfig(id: "app", name: "App", cwd: "./web", command: ["app"])
+        let project = ProjectConfig(name: "P", root: "/private/tmp", services: [service])
+        run.cwd = "/private/tmp/web"
+        let comparison = RunComparison(run: run, config: service, project: project)
+        #expect(comparison.nextCwd == run.cwd)
+        #expect(!comparison.cwdChanged)
+        run.cwd = "/tmp/web"
+        #expect(!RunComparison(run: run, config: service, project: project).cwdChanged)
+        run.cwd = "/tmp/other"
+        #expect(RunComparison(run: run, config: service, project: project).cwdChanged)
+    }
+
     @Test func selectedRunParamsCompareAgainstEffectiveSavedConfigurationWithoutSecrets() throws {
         var run = try Fixture.decode(RunDetail.self, "recorded/run-detail.json")
         run.command = ["app", "8080", "••••"]

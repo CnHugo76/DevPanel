@@ -57,7 +57,7 @@ struct QuickActionsTab: View {
                     }
                 }.frame(maxHeight: 220)
                 Divider()
-                if let ref = model.selectedTaskRef, model.viewedRunId(for: ref) != nil {
+                if let ref = model.selectedTaskRef {
                     TaskOutput(model: model, project: project, ref: ref)
                 } else {
                     Spacer(minLength: 0)

@@ -189,10 +189,14 @@ struct ProjectEditorTests {
         #expect(try h.bodies("POST", "/projects").isEmpty, "nothing sent while local checks fail")
 
         editor.draft.name = "demo"
+        #expect(editor.localError("name") == nil)
+        #expect(editor.localError("root") != nil)
         editor.draft.root = "/tmp/devpanel-fixture/proj1"
         editor.draft.services[0].rename("应用", taken: [])
         editor.draft.services[0].setServiceId("app")
         editor.draft.services[0].commandText = "sleep 1000"
+        #expect(editor.localErrors.isEmpty)
+        #expect(editor.notice == nil)
         try h.route("POST", "/projects", 201, fixture: "recorded/register-response.json")
         guard case .created(let p) = await editor.save() else {
             Issue.record("expected created")
@@ -248,6 +252,9 @@ struct ProjectEditorTests {
         #expect(ResolutionLine(resolution) == .notFound(program: "mvnx", path: "/usr/bin:/bin"))
         #expect(ResolutionLine(resolution).text == "在 PATH 中找不到 mvnx（当前 PATH：/usr/bin:/bin）")
         #expect(editor.draft.services[0].backgroundHint == "&")
+        editor.draft.root = "/tmp/other"
+        #expect(editor.validation == nil)
+
     }
 
     @Test("model actions: remove project calls DELETE and clears a selection in it")

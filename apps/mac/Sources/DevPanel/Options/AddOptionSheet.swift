@@ -65,9 +65,11 @@ struct AddOptionSheet: View {
                 }
             }
         }.font(.system(size: 12.5)).textFieldStyle(.roundedBorder).padding(20)
+            .disabled(busy).interactiveDismissDisabled(busy)
             .onChange(of: type) { _, type in if type == .boolean { text = "false" } else { text = "" } }
     }
     private func save() async {
+        guard !busy, !added else { return }
         guard OptionRules.validKey(key) else { error = "Key 格式不正确"; return }
         guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { error = "请输入名称"; return }
         if type == .number {

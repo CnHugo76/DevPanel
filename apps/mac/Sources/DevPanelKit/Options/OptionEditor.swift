@@ -28,7 +28,7 @@ public final class OptionEditor {
     }
 
     public func synchronize(_ project: Project) {
-        guard !busy, !conflict, !isDirty else { return }
+        guard project.id == projectId, project.revision >= revision, !busy, !conflict, !isDirty else { return }
         guard let p = project.config.params?.first(where: { $0.key == param.key }) else { deleted = true; return }
         param = p; revision = project.revision
         text = p.isSecret ? "" : p.value?.description ?? ""
@@ -37,14 +37,19 @@ public final class OptionEditor {
 
     public func changed() {
         debounce?.cancel()
-        guard !conflict, !deleted else { return }
+        guard !conflict, !deleted, !busy else { return }
+        guard isDirty else { error = nil; return }
         debounce = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            await self?.save()
+            guard let self, !Task.isCancelled, !self.conflict, !self.deleted else { return }
+            self.debounce = nil
+            await self.save()
         }
     }
 
     @discardableResult public func save() async -> Bool {
+        debounce?.cancel()
+        debounce = nil
         guard !busy, !deleted else { return false }
         let value: ParamValue?
         do { value = try OptionRules.value(text, for: param) }

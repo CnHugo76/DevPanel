@@ -37,6 +37,7 @@ struct ProjectEditorSheet: View {
                 }
             }
             content
+                .disabled(editor.isSaving)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(Theme.line).frame(height: 1)
             footer
@@ -101,7 +102,7 @@ struct ProjectEditorSheet: View {
                 .accessibilityElement(children: .combine)
             }
             Spacer(minLength: 8)
-            SheetButton(title: "取消", action: cancel)
+            SheetButton(title: "取消", enabled: !editor.isSaving, action: cancel)
                 .keyboardShortcut(.cancelAction)
                 .help("取消（Esc）")
             SheetButton(
@@ -305,10 +306,16 @@ struct ProjectEditorSheet: View {
             if let outcome = await editor.save() {
                 presenter.finish(outcome, editor: editor)
             } else if editor.notice == .fixFields {
-                // Open cards with local errors so the marks are visible.
+                let fields = editor.localErrors.keys
+                if fields.contains(where: { $0 == "env" || $0.hasPrefix("env.") }) {
+                    state.projectEnvOpen = true
+                }
                 for (i, s) in editor.draft.services.enumerated()
-                where editor.localErrors.keys.contains(where: { $0.hasPrefix("services[\(i)]") }) {
+                where fields.contains(where: { $0.hasPrefix("services[\(i)]") }) {
                     state.collapsed.remove(s.id)
+                    if fields.contains(where: { $0.hasPrefix("services[\(i)].env") || $0 == "services[\(i)].stopTimeoutSec" }) {
+                        state.advancedOpen.insert(s.id)
+                    }
                 }
             }
         }

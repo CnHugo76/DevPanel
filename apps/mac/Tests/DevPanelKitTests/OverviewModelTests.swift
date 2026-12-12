@@ -79,6 +79,29 @@ struct OverviewModelTests {
         model.stop()
     }
 
+    @Test func failedConfigCanBeRetriedWithoutReconnecting() async throws {
+        let gets = Locked(0)
+        let order = try Fixture.data("recorded/project-order-service.json")
+        daemon.transport.setHandler { request in
+            guard request.url?.path == "/api/v1/projects/p_ordersvc2a" else { return (404, Data()) }
+            gets.withLock { $0 += 1 }
+            if gets.current == 1 { throw URLError(.timedOut) }
+            return (200, order)
+        }
+        daemon.enqueue(.stream(try daemon.connectedStream()))
+        let model = makeModel()
+        model.start()
+        defer { model.stop() }
+        let id = "p_ordersvc2a"
+        await eventually { model.configFailed(id) }
+        #expect(gets.current == 1)
+        model.retryConfig(id)
+        model.retryConfig(id)
+        await eventually { model.configs[id]?.revision == 3 }
+        #expect(!model.configFailed(id))
+        #expect(gets.current == 2)
+    }
+
     @Test("runAction records a result; a duplicate click sends nothing; the wait poll finishes it")
     func runActionTracksResult() async throws {
         let posts = Locked(0)

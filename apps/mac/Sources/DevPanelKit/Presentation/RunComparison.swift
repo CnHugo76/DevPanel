@@ -1,4 +1,5 @@
 import Foundation
+import System
 
 public struct RunParamComparison: Sendable, Equatable, Identifiable {
     public var key: String
@@ -19,14 +20,30 @@ public struct RunComparison: Sendable {
     public var cwdChanged: Bool
     public var params: [RunParamComparison]
 
+    public static func workingDirectory(root: String, cwd: String) -> String {
+        // Match the daemon's lexical path resolution. Foundation may rewrite /private/tmp
+        // depending on whether the directory still exists when a historical run is viewed.
+        let path = cwd.hasPrefix("/") ? cwd : (root as NSString).appendingPathComponent(cwd)
+        return FilePath(path).lexicallyNormalized().string
+    }
+
+    private static func comparableDirectory(_ path: String) -> String {
+        let normalized = FilePath(path).lexicallyNormalized().string
+        for alias in ["/private/tmp", "/private/var", "/private/etc"] {
+            if normalized == alias || normalized.hasPrefix(alias + "/") {
+                return String(normalized.dropFirst("/private".count))
+            }
+        }
+        return normalized
+    }
+
     public init(run: RunDetail, config: ServiceConfig, project: ProjectConfig) {
         let definitions = project.params ?? []
         nextCommand = CommandText.substitute(config.command, params: definitions)
-        nextCwd = config.cwd.hasPrefix("/") ? config.cwd :
-            ((project.root as NSString).appendingPathComponent(config.cwd) as NSString).standardizingPath
+        nextCwd = Self.workingDirectory(root: project.root, cwd: config.cwd)
         commandChanged = run.command != nextCommand
         commandMasked = (run.command + nextCommand).contains { $0.contains("••••") }
-        cwdChanged = run.cwd != nextCwd
+        cwdChanged = Self.comparableDirectory(run.cwd) != Self.comparableDirectory(nextCwd)
         let env = (project.env ?? [:]).merging(config.env ?? [:]) { _, next in next }
         var keys = Set<String>()
         let texts = config.command + env.values.compactMap { value -> String? in

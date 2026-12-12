@@ -7,6 +7,7 @@ struct ServiceNavigator: View {
     let prefs: ViewPreferences
     let query: String
 
+    @State private var filteredCollapsed = Set<String>()
     @State private var expanded = Set<ProjectID>()
     @State private var collapsed = Set<ProjectID>()
 
@@ -22,12 +23,13 @@ struct ServiceNavigator: View {
                     }
                 }
                 ForEach(list.sections) { section in
+                    let folded = prefs.organization.collapseBinding(section.id, filtering: searching, temporary: $filteredCollapsed)
                     if section.group != nil {
                         ProjectGroupHeader(organization: prefs.organization, section: section,
-                                           projects: model.projects, searching: searching, compact: true)
+                                           projects: model.projects, collapsed: folded, compact: true)
                             .id(section.id)
                     }
-                    if section.group == nil || searching || !prefs.organization.isCollapsed(section.id) {
+                    if section.group == nil || !folded.wrappedValue {
                         ForEach(section.projects) { item in project(item).id(item.id) }
                     }
                 }
@@ -36,6 +38,12 @@ struct ServiceNavigator: View {
                 }
             }
             .listStyle(.sidebar)
+            .overlay {
+                if list.pinned.isEmpty && list.sections.isEmpty {
+                    Text(EmptyStateCopy.noMatch(query)).foregroundStyle(.secondary).padding()
+                }
+            }
+            .onChange(of: query) { filteredCollapsed.removeAll() }
             .onChange(of: model.selectedProjectId, initial: true) { _, id in
                 guard let id else { return }
                 collapsed.remove(id)

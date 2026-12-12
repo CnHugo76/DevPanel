@@ -17,7 +17,9 @@ struct CommandTab: View {
     private var viewedId: RunID? { model.viewedRunId(for: ref) }
 
     var body: some View {
-        if let config = model.serviceConfig(ref.projectId, ref.serviceId) {
+        if model.configFailed(ref.projectId) {
+            ConfigLoadFailure(model: model, id: ref.projectId)
+        } else if let config = model.currentConfig(ref.projectId)?.config.services.first(where: { $0.id == ref.serviceId }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let viewedId {
@@ -103,7 +105,8 @@ struct CommandTab: View {
     private func comparison(_ run: RunDetail, config: ServiceConfig, projectConfig: ProjectConfig) -> some View {
         let diff = RunComparison(run: run, config: config, project: projectConfig)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("实际配置 v\(run.configRevision) · \(run.startedAt)")
+            let started = Timestamps.date(run.startedAt).map { Format.dateTime($0, now: model.displayNow(Date())) }
+            Text("实际配置 v\(run.configRevision) · \(started ?? run.startedAt)").help(run.startedAt)
                 .font(.system(size: 11)).foregroundStyle(Theme.text3).textSelection(.enabled)
             comparedField("命令", actual: CommandText.join(run.command), next: CommandText.join(diff.nextCommand), changed: diff.commandChanged)
             if diff.commandMasked {
@@ -230,14 +233,24 @@ struct CommandTab: View {
     }
 
     private func resolvedCwd(_ cwd: String) -> String {
-        if cwd.hasPrefix("/") { return cwd }
-        let root = project.root as NSString
-        return (root.appendingPathComponent(cwd) as NSString).standardizingPath
+        RunComparison.workingDirectory(root: project.root, cwd: cwd)
     }
 
     private func stopTimeout(_ config: ServiceConfig) -> String {
         if let s = config.stopTimeoutSec { return "\(s) 秒后仍未退出则提示强制停止" }
         let d = model.daemon?.limits.defaultStopTimeoutSec ?? 10
         return "\(d) 秒（默认）后仍未退出则提示强制停止"
+    }
+}
+
+struct ConfigLoadFailure: View {
+    let model: AppModel
+    let id: ProjectID
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("未能读取最新项目配置").foregroundStyle(.secondary)
+            Button("重新读取") { model.retryConfig(id) }.disabled(!model.isConnected)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

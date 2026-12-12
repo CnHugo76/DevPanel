@@ -174,8 +174,8 @@ public final class AppModel {
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private var waiter: Task<Void, Never>?
     @ObservationIgnored private var configLoads: Set<ProjectID> = []
-    /// Revision whose config fetch failed; not retried until the revision changes.
-    @ObservationIgnored private var configFailures: [ProjectID: Int] = [:]
+    /// Failed revisions are retried on explicit request, revision change or reconnect.
+    private var configFailures: [ProjectID: Int] = [:]
     /// Action keys with a request in flight or an unfinished operation (double-click guard).
     private var inflight: [ActionKey: OperationID?] = [:]
 
@@ -310,6 +310,7 @@ public final class AppModel {
             projects.removeAll { $0.id == id }
             stats?.projects[id] = nil
             configs[id] = nil
+            configFailures[id] = nil
             actionResults[id] = nil
             pruneSelection()
         case .operation(let op):
@@ -539,27 +540,46 @@ public final class AppModel {
     /// Stores a config returned by a mutating call (F4/F5), if it is not older than the cache.
     public func storeConfig(_ project: Project) {
         if let cached = configs[project.id], cached.revision > project.revision { return }
+        if let failed = configFailures[project.id], failed <= project.revision { configFailures[project.id] = nil }
         configs[project.id] = project
     }
 
+    public func currentConfig(_ id: ProjectID) -> Project? {
+        guard let cached = configs[id], let view = project(id), cached.revision >= view.revision else { return nil }
+        return cached
+    }
+
+    public func configFailed(_ id: ProjectID) -> Bool {
+        guard let revision = project(id)?.revision else { return false }
+        return configFailures[id] == revision && (configs[id]?.revision ?? -1) < revision
+    }
+
+    public func retryConfig(_ id: ProjectID) {
+        guard isConnected, let client, configFailed(id), let project = project(id) else { return }
+        configFailures[id] = nil
+        refreshConfig(project, using: client)
+    }
+
     private func refreshConfigs(using client: DaemonClient) {
-        for p in projects {
-            let cached = configs[p.id]?.revision ?? -1
-            guard cached < p.revision, !configLoads.contains(p.id), configFailures[p.id] != p.revision else { continue }
-            configLoads.insert(p.id)
-            let id = p.id
-            let revision = p.revision
-            Task { [weak self] in
-                let project = try? await client.project(id)
-                guard let self else { return }
-                self.configLoads.remove(id)
-                if let project, project.id == id {
-                    self.configFailures[id] = nil
-                    if self.project(id) != nil { self.storeConfig(project) }
-                } else {
-                    self.configFailures[id] = revision
-                }
+        for project in projects { refreshConfig(project, using: client) }
+    }
+
+    private func refreshConfig(_ view: ProjectView, using client: DaemonClient) {
+        let id = view.id, revision = view.revision, generation = connectionGeneration
+        guard (configs[id]?.revision ?? -1) < revision, configFailures[id] != revision,
+              configLoads.insert(id).inserted else { return }
+        Task { [weak self] in
+            let result = try? await client.project(id)
+            guard let self, generation == self.connectionGeneration else { return }
+            self.configLoads.remove(id)
+            guard let current = self.project(id) else { return }
+            if let result, result.id == id, result.revision >= revision {
+                self.storeConfig(result)
+            } else {
+                self.configFailures[id] = revision
             }
+            // An upsert while this GET was in flight could not start a second request.
+            if current.revision > revision { self.refreshConfig(current, using: client) }
         }
     }
 
@@ -643,6 +663,7 @@ public final class AppModel {
 
     private func attempt() async -> AttemptOutcome {
         connectionGeneration += 1
+        configLoads.removeAll()
         let discovery: DaemonDiscovery?
         do {
             discovery = try env.discover()

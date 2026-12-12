@@ -122,7 +122,7 @@ struct ServiceRow: View {
 
                 TimeCell(model: model, rules: service.statusRefresh) { now in
                     StatusPill(label: service.status(now: now), highlighted: true)
-                }.frame(width: ProjectColumns.status, alignment: .leading)
+                }.frame(width: ProjectColumns.status(layout.compact), alignment: .leading)
                 if !layout.compact { Color.clear.frame(width: ProjectColumns.profile, height: 1) }
                 Group {
                     if active, let ports = model.listening(for: service, in: project.id), !ports.isEmpty {

@@ -11,7 +11,7 @@ struct ConfigurationPreview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var files: [String] = []
     @State private var selected: String?
-    @State private var text = ""
+    @State private var text: String?
     @State private var error: String?
     @State private var scanning = true
     @State private var generation = 0
@@ -27,12 +27,20 @@ struct ConfigurationPreview: View {
     private var current: String? { LaunchProfile.current(runID.flatMap { model.inspector.runDetails[$0] }) }
     private var next: String? { LaunchProfile.summary(model.params(project.id), service: service.id) }
 
+    private var configReady: Bool { model.currentConfig(project.id) != nil }
+    private var empty: Bool { files.isEmpty && !scanning }
+
+    private static let formats = "支持 .env、JSON、YAML、Properties、TOML、INI、XML、CONF、TXT 和常见前端配置文件（如 vite.config.ts）。"
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text(project.name).font(.headline).lineLimit(1)
                 Picker("服务", selection: Binding(get: { service.id }, set: { id in
-                    if let next = project.service(id) {
+                    if id != service.id, let next = project.service(id) {
+                        scanning = true
+                        search = ""
+                        advance = 0
                         service = next
                         files = []
                         select(nil)
@@ -41,43 +49,63 @@ struct ConfigurationPreview: View {
                 })) {
                     ForEach(project.services) { Text($0.name).tag($0.id) }
                 }.labelsHidden().frame(maxWidth: 155)
-                if runID != nil { profileLink("本次启动", current) }
+                if let current { profileLink("本次启动", current) }
                 if let next { profileLink("下次启动", next) }
                 Spacer()
-                Button { generation += 1 } label: { Image(systemName: "arrow.clockwise") }
+                Button {
+                    if model.configFailed(project.id) { model.retryConfig(project.id) }
+                    generation += 1
+                } label: { Image(systemName: "arrow.clockwise") }
                     .keyboardShortcut("r").help("重新读取磁盘")
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(12)
             Divider()
-            HStack(spacing: 0) {
-                sidebar.frame(width: 252)
-                Divider()
-                if let selected { reader(selected) }
-                else if scanning { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                else {
-                    ContentUnavailableView("没有发现常用配置", systemImage: "doc.text.magnifyingglass",
-                        description: Text("可从项目目录选择配置文件，固定后下次直接查看。"))
+            if model.configFailed(project.id) {
+                ConfigLoadFailure(model: model, id: project.id)
+            } else if model.project(project.id) == nil {
+                Text("该项目已移除").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !configReady {
+                ProgressView("配置读取中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if config == nil {
+                Text("该服务已移除").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if empty {
+                VStack(spacing: 14) {
+                    Image(systemName: "doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("没有发现常用配置").font(.headline)
+                    Text(Self.formats).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 400)
+                    Button("选择配置文件…") { pickFile() }
+                }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let selected {
+                HStack(spacing: 0) {
+                    sidebar.frame(width: 252)
+                    Divider()
+                    reader(selected).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: min(946, (NSScreen.main?.visibleFrame.width ?? 1060) - 80),
-               height: min(604, (NSScreen.main?.visibleFrame.height ?? 730) - 100))
+        .frame(width: min(files.isEmpty ? 650 : 946, (NSScreen.main?.visibleFrame.width ?? 1060) - 80),
+               height: min(files.isEmpty ? 308 : 604, (NSScreen.main?.visibleFrame.height ?? 730) - 100))
         .background(Theme.window)
-        .task(id: ScanKey(service: service.id, run: runID, cwd: config?.cwd, generation: generation)) {
+        .task(id: ScanKey(service: service.id, run: runID, profile: current ?? next,
+                          cwd: configReady ? config?.cwd : nil, generation: generation)) {
+            guard configReady, config != nil else { return }
             scanning = true
-            if let runID { await model.loadRunDetail(runID) }
+            if let runID, model.inspector.runDetails[runID] == nil { await model.loadRunDetail(runID) }
             guard !Task.isCancelled else { return }
             let source = source, pinned = library.files(ref), profile = current ?? next, last = library.lastFile(ref)
+            let preferred = selected ?? last
             let result = await Task.detached(priority: .userInitiated) {
-                source.discover(pinned: pinned, profile: profile, last: last)
+                source.discover(pinned: pinned, profile: profile, last: preferred)
             }.value
             guard !Task.isCancelled else { return }
             files = result
             scanning = false
-            let preferred = selected ?? last
-            select(result.contains(preferred ?? "") ? preferred : result.first)
+            if result.isEmpty { filter = "" }
+            select((selected ?? last).flatMap { result.contains($0) ? $0 : nil } ?? result.first)
         }
-        .task(id: ReadKey(file: selected, generation: generation)) {
+        .task(id: ReadKey(service: service.id, file: selected, generation: generation)) {
             guard let selected else { return }
             let source = source
             let result = await Task.detached(priority: .userInitiated) { Result { try source.preview(selected) } }.value
@@ -92,23 +120,19 @@ struct ConfigurationPreview: View {
         }
     }
 
-    private struct ScanKey: Equatable { let service: ServiceID; let run: RunID?; let cwd: String?; let generation: Int }
-    private struct ReadKey: Equatable { let file: String?; let generation: Int }
+    private struct ScanKey: Equatable { let service: ServiceID; let run: RunID?; let profile: String?; let cwd: String?; let generation: Int }
+    private struct ReadKey: Equatable { let service: ServiceID; let file: String?; let generation: Int }
 
     private func select(_ path: String?) {
         guard path != selected else { return }
-        text = ""
+        text = nil
         error = nil
         selected = path
     }
 
-    @ViewBuilder private func profileLink(_ title: String, _ value: String?) -> some View {
-        let profiles = (value ?? "").lowercased().split(separator: ",")
-        let candidates = files.filter { path in
-            let file = (path as NSString).lastPathComponent.lowercased()
-            return profiles.contains { file.hasPrefix("application-" + $0 + ".") }
-        }
-        let label = title + "  " + (value ?? "未识别")
+    @ViewBuilder private func profileLink(_ title: String, _ value: String) -> some View {
+        let candidates = files.filter { ConfigurationFiles.matchesProfile($0, profile: value) }
+        let label = title + "  " + value
         if candidates.count == 1, let file = candidates.first {
             Button(label) { filter = ""; select(file) }
                 .buttonStyle(.link).help("查看同名候选文件 " + file)
@@ -117,18 +141,19 @@ struct ConfigurationPreview: View {
                 ForEach(candidates, id: \.self) { file in
                     Button(file) { filter = ""; select(file) }
                 }
-            }.fixedSize()
+            }.lineLimit(1).help(label)
         } else {
-            Text(label).foregroundStyle(Theme.text2).lineLimit(1)
+            Text(label).foregroundStyle(Theme.text2).lineLimit(1).help(label)
         }
     }
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        let visible = files.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }
+        return VStack(spacing: 0) {
             TextField("筛选文件", text: $filter).textFieldStyle(.roundedBorder).padding(10)
             List(selection: Binding(get: { selected }, set: { if let path = $0 { select(path) } })) {
                 let pins = library.files(ref)
-                ForEach(files.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }, id: \.self) { file in
+                ForEach(visible, id: \.self) { file in
                     let name = (file as NSString).lastPathComponent
                     let folder = (file as NSString).deletingLastPathComponent
                     let pinned = pins.contains(file)
@@ -149,8 +174,16 @@ struct ConfigurationPreview: View {
                     }.padding(.vertical, 4).help(file).tag(file)
                 }
             }.listStyle(.inset)
+            .overlay {
+                if visible.isEmpty {
+                    VStack {
+                        Text("没有匹配的文件").foregroundStyle(.secondary)
+                        Button("清除筛选") { filter = "" }.buttonStyle(.link)
+                    }
+                }
+            }
             Divider()
-            Button("选择其他文件…") { pickFile() }.padding(10)
+            Button("选择其他文件…") { pickFile() }.help(Self.formats).disabled(scanning).padding(10)
         }
     }
 
@@ -159,6 +192,9 @@ struct ConfigurationPreview: View {
             HStack(spacing: 8) {
                 TextField("在文件内查找", text: $search).focused($searchFocused)
                     .textFieldStyle(.roundedBorder).onSubmit { advance += 1 }
+                if !search.isEmpty, let text, text.range(of: search, options: .caseInsensitive) == nil {
+                    Text("未找到").foregroundStyle(.secondary)
+                }
                 Button { searchFocused = true } label: { Image(systemName: "magnifyingglass") }
                     .keyboardShortcut("f").help("查找")
                 Button("Finder") {
@@ -173,8 +209,14 @@ struct ConfigurationPreview: View {
             Divider()
             if let error {
                 Text(error).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let text {
+                if text.isEmpty {
+                    Text("文件为空").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ConfigurationText(content: text, query: search, advance: advance).id(file)
+                }
             } else {
-                ConfigurationText(content: text, query: search, advance: advance).id(file)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             HStack {
@@ -188,6 +230,7 @@ struct ConfigurationPreview: View {
     private func pickFile() {
         let panel = NSOpenPanel()
         panel.directoryURL = source.root
+        panel.message = Self.formats
         panel.showsHiddenFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -196,12 +239,13 @@ struct ConfigurationPreview: View {
         guard let path = source.relative(url), source.fileURL(path) != nil else {
             let warning = NSAlert()
             warning.messageText = "请选择项目内的文本配置文件"
-            warning.informativeText = "支持 YAML、Properties、ENV、JSON、TOML、INI、XML、CONF 和 TXT。"
+            warning.informativeText = Self.formats
             warning.runModal()
             return
         }
         filter = ""
         if !files.contains(path) { files.insert(path, at: 0) }
+        generation += 1
         select(path)
     }
 }

@@ -130,7 +130,7 @@ struct LogTextView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: LogTextView?
-        let scrollView = NSScrollView()
+        let scrollView = LogScrollView()
         private(set) var textView: NSTextView!
         private var layoutManager: NSTextLayoutManager!
         private var contentStorage: NSTextContentStorage!
@@ -154,6 +154,8 @@ struct LogTextView: NSViewRepresentable {
         private var widestLine = 0
         private var appliedWrap: Bool?
         private var following = true
+        // A stream update can reach apply before SwiftUI receives a deferred scroll callback.
+        private var pendingFollow: Bool?
         private var programmatic = 0
         private var highlightedRevision = -1
         private var highlightedSearch = -1
@@ -197,6 +199,7 @@ struct LogTextView: NSViewRepresentable {
             tv.copyText = { [weak self] in self?.selectedText }
             tv.setAccessibilityLabel("日志")
 
+            scrollView.willResize = { [weak self] in self?.willResize() }
             scrollView.documentView = tv
             scrollView.hasVerticalScroller = true
             scrollView.hasHorizontalScroller = false
@@ -232,7 +235,7 @@ struct LogTextView: NSViewRepresentable {
 
         private var initialPositionApplied = false
         func apply(_ p: LogTextView) {
-            following = p.follow
+            following = pendingFollow ?? p.follow
             if appliedWrap != p.wrap { setWrap(p.wrap) }
             let changed = syncProjection(p)
             if changed || p.searchVersion != highlightedSearch || p.revision != highlightedRevision {
@@ -240,7 +243,7 @@ struct LogTextView: NSViewRepresentable {
                 highlightedSearch = p.searchVersion
                 highlightedRevision = p.revision
             }
-            if changed, p.follow { scrollToBottom() }
+            if changed, following { scrollToBottom() }
             if !initialPositionApplied, !seqs.isEmpty {
                 initialPositionApplied = true
                 if let bookmark = p.bookmark {
@@ -605,11 +608,7 @@ struct LogTextView: NSViewRepresentable {
             }
             guard let r = characterRange(m) else { return }
             // Jumping to a hit stops following (new lines would scroll it away).
-            if following, let parent {
-                following = false
-                let callback = parent.onUserScroll
-                DispatchQueue.main.async { callback(false) }
-            }
+            updateFollow(false)
             programmatic += 1
             defer { programmatic -= 1 }
             textView.scrollRangeToVisible(r)
@@ -650,6 +649,28 @@ struct LogTextView: NSViewRepresentable {
             scrollView.reflectScrolledClipView(clip)
         }
 
+        // Resizing can shorten a wrapped document enough for AppKit to clamp the old
+        // viewport to its end. Save the visible line before the width changes.
+        private var resizeAnchor: Anchor?
+        private func willResize() {
+            guard !following, resizeAnchor == nil, let anchor = captureAnchor() else { return }
+            resizeAnchor = anchor
+            DispatchQueue.main.async { [weak self] in self?.restoreResizeAnchor() }
+        }
+
+        private func restoreResizeAnchor() {
+            guard let anchor = resizeAnchor else { return }
+            guard !following, parent != nil else { resizeAnchor = nil; return }
+            scrollView.layoutSubtreeIfNeeded()
+            // TextKit may still be using the pre-resize height after AppKit layout.
+            // Lay out the anchored paragraph, then correct once after updating the viewport.
+            layoutManager.textViewportLayoutController.layoutViewport()
+            restore(anchor)
+            layoutManager.textViewportLayoutController.layoutViewport()
+            if captureAnchor()?.seq != anchor.seq { restore(anchor) }
+            resizeAnchor = nil
+        }
+
         private var stickScheduled = false
 
         @objc private func geometryChanged() {
@@ -666,14 +687,30 @@ struct LogTextView: NSViewRepresentable {
             scrollView.contentView.bounds.maxY >= documentHeight - 1
         }
 
+        private func updateFollow(_ value: Bool) {
+            guard value != following else { return }
+            following = value
+            pendingFollow = value
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingFollow == value else { return }
+                self.pendingFollow = nil
+                self.parent?.onUserScroll(value)
+            }
+        }
+
         @objc private func boundsChanged() {
             guard programmatic == 0, let parent else { return }
+            // Reflow can move the clip view before TextKit settles on the document height.
+            // Let the scheduled correction finish unless the user is actively scrolling.
+            if resizeAnchor != nil { return }
             let atBottom = isAtBottom
-            if atBottom != following {
-                following = atBottom
-                let callback = parent.onUserScroll
-                DispatchQueue.main.async { callback(atBottom) }
+            if (following && stickScheduled) || (!following && atBottom) {
+                switch NSApp.currentEvent?.type {
+                case .scrollWheel, .leftMouseDown, .leftMouseDragged, .keyDown: break
+                default: return
+                }
             }
+            updateFollow(atBottom)
             if scrollView.contentView.bounds.minY < 240 {
                 let callback = parent.onNearTop
                 DispatchQueue.main.async { callback() }
@@ -714,16 +751,19 @@ struct LogTextView: NSViewRepresentable {
         }
 
         private func restore(_ anchor: Anchor) {
-            guard let tlm = layoutManager, let tcs = contentStorage else { return }
+            guard let tlm = layoutManager, let tcs = contentStorage, !seqs.isEmpty else { return }
             let i = lineIndex(seq: anchor.seq) ?? 0
             var offset = 0
             for k in 0..<min(i, lengths.count) { offset += lengths[k] }
             guard let loc = tcs.location(tcs.documentRange.location, offsetBy: offset) else { return }
-            tlm.ensureLayout(for: NSTextRange(location: loc))
-            guard let frag = tlm.textLayoutFragment(for: loc) else { return }
             programmatic += 1
             defer { programmatic -= 1 }
-            scroll(toY: frag.layoutFragmentFrame.minY + textView.textContainerOrigin.y + (lineIndex(seq: anchor.seq) == nil ? 0 : anchor.delta))
+            tlm.ensureLayout(for: NSTextRange(location: loc))
+            guard let frag = tlm.textLayoutFragment(for: loc) else { return }
+            let frame = frag.layoutFragmentFrame
+            // A wrapped paragraph may lose lines at the new width.
+            let delta = seqs[i] == anchor.seq ? min(anchor.delta, max(0, frame.height - 1)) : 0
+            scroll(toY: frame.minY + textView.textContainerOrigin.y + delta)
         }
 
         // MARK: Selection / tooltips
@@ -760,6 +800,12 @@ struct LogTextView: NSViewRepresentable {
             return "folds: \(before) → \(collapsed.count) · click \(clicked) · raw-copy \(copyOK) · search-visible \(hitVisible) · rendered \(seqs.count)/\(parent.buffer.count)"
         }
 
+        var firstVisibleSequence: Int? { captureAnchor()?.seq }
+
+        var readyToScroll: Bool {
+            !seqs.isEmpty && !stickScheduled && scrollView.contentView.bounds.height > 0
+        }
+
         /// Scrolls like the user would (not programmatic: following stops).
         func scrollUp(by points: CGFloat) {
             scroll(toY: scrollView.contentView.bounds.minY - points)
@@ -794,6 +840,14 @@ struct LogTextView: NSViewRepresentable {
             }
             return ContinuousClock.now - started
         }
+    }
+}
+
+final class LogScrollView: NSScrollView {
+    var willResize: (() -> Void)?
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { willResize?() }
+        super.setFrameSize(newSize)
     }
 }
 

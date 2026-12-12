@@ -299,8 +299,11 @@ public struct ProjectDraft: Hashable, Sendable {
                 }
             }
             if s.readyKind != "none" {
-                let timeout = s.readyTimeoutText.isEmpty ? nil : Double(s.readyTimeoutText)
-                if !s.readyTimeoutText.isEmpty && (timeout == nil || timeout! < 1 || timeout! > 900) { errors["\(at).ready.timeoutSec"] = "等待上限须为 1–900 秒" }
+                var timeout: Double?
+                if !s.readyTimeoutText.isEmpty {
+                    if let value = Double(s.readyTimeoutText), (1...900).contains(value) { timeout = value }
+                    else { errors["\(at).ready.timeoutSec"] = "等待上限须为 1–900 秒" }
+                }
                 var check = ReadyCheck(kind: ReadyCheckKind(raw: s.readyKind))
                 if s.readyKind == "log" {
                     let contains = s.readyContainsText.components(separatedBy: .newlines).filter { !$0.isEmpty }

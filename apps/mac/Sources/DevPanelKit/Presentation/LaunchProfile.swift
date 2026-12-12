@@ -1,6 +1,6 @@
 import Foundation
 
-/// Hints from saved options and the captured command. Neither proves which files Spring loaded.
+/// Hints from saved options and the captured command. Neither proves which files were loaded.
 public enum LaunchProfile {
     private static func sanitized(_ value: String) -> String? {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,6 +30,17 @@ public enum LaunchProfile {
             for prefix in ["--spring.profiles.active=", "-Dspring.profiles.active=", "-Dspring-boot.run.profiles="]
                 where arg.hasPrefix(prefix) {
                 return sanitized(String(arg.dropFirst(prefix.count)))
+            }
+        }
+        let executable = (run.command.first as NSString?)?.lastPathComponent.lowercased() ?? ""
+        if ["vite", "npm", "npx", "pnpm", "yarn", "bun", "bunx"].contains(executable) {
+            for (index, arg) in run.command.enumerated().reversed() {
+                let value: String
+                if arg == "--mode", index + 1 < run.command.count { value = run.command[index + 1] }
+                else if arg.hasPrefix("--mode=") { value = String(arg.dropFirst("--mode=".count)) }
+                else { continue }
+                guard !value.hasPrefix("-") else { return nil }
+                return sanitized(value)
             }
         }
         let values = run.params.compactMap { key, option -> String? in

@@ -117,20 +117,20 @@ struct ServiceEditorCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .fixedSize()
+            .help(s.name)
             .accessibilityLabel("服务 \(index + 1)：\(s.name.isEmpty ? "未命名服务" : s.name)")
             .accessibilityValue(collapsed.wrappedValue ? "已折叠" : "已展开")
             Text("id: \(s.serviceId.isEmpty ? "—" : s.serviceId)")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.text3)
-                .lineLimit(1)
+                .lineLimit(1).truncationMode(.middle).help(s.serviceId)
             if let view, view.state.blocksRemoval {
                 Text(view.state == .unknown ? "状态未知" : "运行中 · 不能删除")
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.amber)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(Theme.amberSoft, in: Capsule())
+                    .background(Theme.amberSoft, in: Capsule()).fixedSize()
                     .help(blocked ?? "")
             } else if s.origId == nil, editor.mode != .create {
                 Text("新服务")
@@ -138,7 +138,7 @@ struct ServiceEditorCard: View {
                     .foregroundStyle(Theme.accent2)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(Theme.accentSoft, in: Capsule())
+                    .background(Theme.accentSoft, in: Capsule()).fixedSize()
             }
             Spacer(minLength: 4)
             CardIconButton(systemImage: "arrow.up", label: "上移", help: "上移（更早启动）", enabled: index > 0) {

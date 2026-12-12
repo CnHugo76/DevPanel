@@ -15,6 +15,7 @@ import SwiftUI
 ///   --preview-scope <projectId>        show the project scope editor without saving
 ///   --preview-switcher                 show the project switcher
 ///   --preview-config                   show a fixture file inside DEVPANEL_HOME for --select
+///   --verify-log-follow                check the log viewport after loading or scrolling up
 ///   --appearance light|dark            default: the system appearance
 ///   --size <w>x<h>                     window size in points, default 1180x760
 ///   --perform <action>:<projectId>[/<serviceId>]
@@ -186,6 +187,7 @@ enum Snapshot {
 
         if arguments.contains("--verify-layout-switch") {
             let before = LogTextController.active?.coordinatorForBench
+            let visibleLine = before?.firstVisibleSequence
             let selection = model.selection
             let run = model.inspector.logs.target
             let query = model.inspector.search.query
@@ -194,10 +196,27 @@ enum Snapshot {
             prefs.detailed.toggle()
             try? await Task.sleep(for: .milliseconds(200))
             let same = before != nil && before === LogTextController.active?.coordinatorForBench
+            if arguments.contains("--verify-log-follow"), options.inspector.scrollUp != nil,
+               let visibleLine, before?.firstVisibleSequence != visibleLine {
+                err("snapshot: 日志首行变化 \(visibleLine) → \(before?.firstVisibleSequence ?? -1)")
+                return 1
+            }
             out("layout-switch: same-text-view \(same) · same-selection \(selection == model.selection) · same-run \(run == model.inspector.logs.target) · same-search \(query == model.inspector.search.query)")
         }
         if arguments.contains("--verify-folding") || arguments.contains("--log-expand-first") {
             if let report = LogTextController.active?.verifyFolding(expandFirst: arguments.contains("--log-expand-first")) { out(report) }
+        }
+        if arguments.contains("--verify-log-follow") {
+            let expected = options.inspector.scrollUp == nil && options.inspector.search == nil
+            guard let logs = LogTextController.active?.coordinatorForBench, let parent = logs.parent else {
+                err("snapshot: 日志视图尚未加载")
+                return 1
+            }
+            guard parent.follow == expected, logs.isAtBottom == expected else {
+                err("snapshot: expected \(expected), follow \(parent.follow), atBottom \(logs.isAtBottom)")
+                return 1
+            }
+            out("log-follow: \(expected)")
         }
         let connected = model.isConnected
         do {

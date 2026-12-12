@@ -32,7 +32,7 @@ public struct CompactProjectList {
                 let scope = ProjectControls(item.project)
                 switch filter {
                 case .running where !scope.hasActive: return false
-                case .stopped where scope.main.isEmpty || !scope.main.allSatisfy({ $0.state.isStartable }): return false
+                case .stopped where !scope.allStopped: return false
                 case .attention where issues.isEmpty: return false
                 default: break
                 }
@@ -43,7 +43,7 @@ public struct CompactProjectList {
                 return true
             }
             otherCount += section.projects.count
-            if !section.projects.isEmpty || (section.group != nil && filter == .all && section.members.isEmpty) {
+            if !section.projects.isEmpty || (section.group != nil && filter == .all) {
                 self.sections.append(section)
             }
         }

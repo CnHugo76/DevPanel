@@ -161,6 +161,46 @@ struct DailyWorkspaceTests {
         #expect(LaunchProfile.summary([secret]) == nil)
     }
 
+    @Test func frontendConfigDiscoveryAndMode() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let web = root.appendingPathComponent("web", isDirectory: true)
+        try fm.createDirectory(at: web, withIntermediateDirectories: true)
+        for file in ["vite.config.ts", "package.json", "tsconfig.app.json", ".env.staging", ".env.staging.local", "main.ts", "other.json"] {
+            try "export default {}".write(to: web.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        }
+        let store = ConfigurationFiles(root: root.path, cwd: "web")
+        let files = store.discover(pinned: [], profile: "staging")
+        #expect(Set(files) == ["web/vite.config.ts", "web/package.json", "web/tsconfig.app.json", "web/.env.staging", "web/.env.staging.local"])
+        #expect(files.first == "web/.env.staging.local")
+        #expect(try store.preview("web/vite.config.ts") == "export default {}")
+        #expect(store.fileURL("web/main.ts") == nil)
+        var run = try Fixture.decode(RunDetail.self, "recorded/run-detail-failed.json")
+        run.params = [:]
+        for command in [["vite", "--mode", "staging"], ["pnpm", "dev", "--mode=staging"], ["npm", "run", "dev", "--", "--mode", "staging"]] {
+            run.command = command
+            #expect(LaunchProfile.current(run) == "staging")
+        }
+        for command in [["worker", "--mode", "batch"], ["vite", "--mode", "--host"], ["vite", "--mode=••••"]] {
+            run.command = command
+            #expect(LaunchProfile.current(run) == nil)
+        }
+    }
+
+    @Test @MainActor func emptyAndFullyPinnedGroupsRemainReachable() throws {
+        let org = ProjectOrganization(defaults: nil)
+        let projects = [project()]
+        let group = try #require(org.createGroup("Demo", projects: projects))
+        #expect(org.sections(projects, query: "group:Demo").map(\.id) == [group])
+        #expect(org.sections(projects, query: "missing").isEmpty)
+        org.moveProject("atlas", to: group, projects: projects)
+        let list = CompactProjectList(sections: org.sections(projects), filter: .all, pinnedIDs: ["atlas"])
+        #expect(list.sections.map(\.id) == [group])
+        #expect(list.sections.flatMap(\.projects).isEmpty)
+        #expect(list.pinned.map(\.id) == ["atlas"])
+    }
+
     @Test func discoveryIsBoundedToTheProjectAndMasksSensitiveValues() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

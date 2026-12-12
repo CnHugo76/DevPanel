@@ -55,6 +55,11 @@ struct WorkspaceToolbar: ViewModifier {
                     Button("关闭") { showingResources = false }.keyboardShortcut(.cancelAction).padding(12)
                 }
             }
+            .onChange(of: prefs.organization.groups(in: model.projects)) { old, groups in
+                guard query.hasPrefix("group:"), let previous = old.first(where: { "group:" + $0.name == query }),
+                      !groups.contains(where: { $0.id == previous.id }) else { return }
+                query = ""
+            }
             .onChange(of: prefs.organization.revealGeneration) { _, _ in query = "" }
     }
 
