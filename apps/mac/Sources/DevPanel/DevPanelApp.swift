@@ -18,7 +18,7 @@ struct DevPanelApp: App {
                 .onAppear { delegate.controller = controller; controller.connectNotifications(); controller.model.start(); controller.offerInstallation() }
         }
         .defaultSize(width: 1180, height: 760)
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .commands { AppCommands(controller: controller) }
     }
 }

@@ -33,7 +33,8 @@ const secret = 'v04-release-secret-589164';
 writeFileSync(join(home, 'config.json'), JSON.stringify({ schemaVersion: 1, name: '发布包验收', root: join(home, 'project'),
   env: { TOKEN: { secret: true, value: secret } },
   params: [{ key: 'password', label: '密码', type: 'string', secret: true, value: secret }],
-  services: [{ id: 'server', name: '服务', cwd: '.', command: [node, '-e', 'console.log("ready", process.env.TOKEN, process.argv[1]); console.log("x".repeat(100)); setInterval(()=>{},1000)', '${password}'], stopTimeoutSec: 2 }],
+  services: [{ id: 'server', name: '服务', cwd: '.', command: [node, '-e', 'console.log("ready", process.env.TOKEN, process.argv[1]); console.log("x".repeat(100)); setInterval(()=>{},1000)', '${password}'], stopTimeoutSec: 2 },
+    { id: 'aux', name: '独立服务', cwd: '.', followProject: false, command: [node, '-e', 'setInterval(()=>{},1000)'], stopTimeoutSec: 2 }],
   actions: [{ id: 'deploy', name: '示例打包部署', cwd: '.', runLabel: '开始部署',
     command: [node, '-e', 'console.log(JSON.stringify({services:JSON.parse(process.argv[1]),backup:process.env.BACKUP_DATABASE}));console.log(process.argv[2])', '${action.services}', '${action.token}'],
     env: { BACKUP_DATABASE: '${action.backup}' }, params: [
@@ -89,10 +90,14 @@ try {
   remember(daemon.pid);
   assert.equal(daemon.version, metadata.version, 'daemon 返回版本必须与发布包一致');
   assert(daemon.capabilities.includes('action-params-v1'));
+  assert(daemon.capabilities.includes('project-scope-v1'));
   const discovery = JSON.parse(readFileSync(join(env.DEVPANEL_HOME, 'daemon.json'), 'utf8'));
   assert.equal(discovery.version, metadata.version, '发现文件版本必须与发布包一致');
   project = command(['project', 'register', '--config', join(home, 'config.json')]).project.id;
+  const auxiliary = command(['start', project, '--service', 'aux']).results[0].runId;
+  assert(auxiliary);
   const operation = command(['start', project]);
+  assert.deepEqual(operation.serviceIds, ['server']);
   remember();
   const run = operation.results[0].runId;
   assert.equal(operation.state, 'succeeded');
@@ -119,7 +124,13 @@ try {
   const defaults = command(['action', 'run', project, 'deploy']);
   assert.deepEqual(defaults.actionParams.slice(0, 2).map(p => p.value), [['frontend', 'backend'], true]);
   assert.deepEqual(command(['project', 'show', project]), actionConfig);
-  command(['stop', project]);
+  for (const action of ['restart', 'stop']) {
+    const op = command([action, project, '--agent', 'codex']);
+    assert.equal(op.state, 'succeeded');
+    assert.deepEqual(op.serviceIds, ['server']);
+    assert.equal(command(['status', project]).services.find(s => s.id === 'aux').currentRun.id, auxiliary);
+  }
+  command(['stop', project, '--service', 'aux']);
   command(['project', 'remove', project]);
   project = undefined;
   const demoRoot = join(home, 'demo 中文');
@@ -162,7 +173,7 @@ finally {
   try {
     await cleanupSmoke({
       stopProject: () => { if (started && project) command(['stop', project]); },
-      stopDaemon: () => { if (started) command(['daemon', 'stop']); },
+      stopDaemon: () => { if (started) command(['daemon', 'stop', '--stop-services']); },
       audit: async () => {
         for (let i = 0; i < 100; i++) {
           remember();

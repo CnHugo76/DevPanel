@@ -319,7 +319,7 @@ export class Engine {
       processCount: 1, note: 'mock 模拟辅助进程',
     };
     return {
-      capabilities: ['action-params-v1'],
+      capabilities: ['action-params-v1', 'project-scope-v1'],
       version: this.version,
       apiVersion: 1,
       pid: process.pid,
@@ -369,6 +369,7 @@ export class Engine {
     return {
       id: cfg.id,
       name: cfg.name,
+      ...(cfg.followProject === undefined ? {} : { followProject: cfg.followProject }),
       state: s.state,
       stateSince: s.stateSince,
       currentRun: cur ? { ...cur.summary } : null,
@@ -1247,10 +1248,15 @@ export class Engine {
     if (!isObj(body)) throw badRequest('请求体必须是 ActionRequest');
     const req = body as unknown as ActionRequest;
     if (!['start', 'stop', 'restart', 'force-stop'].includes(req.action)) throw badRequest(`未知操作：${String(req.action)}`);
-    if (req.serviceIds !== undefined && !Array.isArray(req.serviceIds)) throw badRequest('serviceIds 必须是数组');
+    if (req.serviceIds !== undefined && (!Array.isArray(req.serviceIds) || !req.serviceIds.length ||
+        req.serviceIds.some(id => typeof id !== 'string') || new Set(req.serviceIds).size !== req.serviceIds.length))
+      throw badRequest('serviceIds 必须是非空且不重复的 ID 数组');
     if (req.overrideHold !== undefined && typeof req.overrideHold !== "boolean") throw badRequest("overrideHold 必须为布尔值");
     const p = this.getProj(String(req.projectId));
-    const ids = req.serviceIds && req.serviceIds.length ? [...new Set(req.serviceIds)] : p.project.config.services.map((s) => s.id);
+    const ids = req.serviceIds ?? p.project.config.services
+      .filter(s => s.followProject !== false && (req.action !== 'restart' || p.services.get(s.id)?.state === 'running'))
+      .map(s => s.id);
+    if (!ids.length) throw badRequest(req.action === 'restart' ? '没有运行中的跟随服务可重启' : '没有跟随项目启停的服务');
     for (const id of ids) this.svcCfg(p, id);
     const op: Operation = {
       id: newOperationId(),

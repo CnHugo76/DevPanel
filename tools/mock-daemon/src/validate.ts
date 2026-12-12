@@ -301,6 +301,9 @@ export function validateConfig(input: unknown, opts: ValidateOptions = {}): Vali
     if (typeof raw.cwd !== 'string') {
       issues.push({ path: `${at}.cwd`, severity: 'error', code: 'CONFIG_INVALID', message: '工作目录必须是字符串' });
     }
+    if (raw.followProject !== undefined && typeof raw.followProject !== 'boolean') {
+      issues.push({ path: at + '.followProject', severity: 'error', code: 'CONFIG_INVALID', message: '跟随项目启停必须是布尔值' });
+    }
     if (raw.stopTimeoutSec !== undefined) {
       const t = raw.stopTimeoutSec;
       if (typeof t !== 'number' || !Number.isInteger(t) || t < 1 || t > 300) {
@@ -364,6 +367,7 @@ export function validateConfig(input: unknown, opts: ValidateOptions = {}): Vali
       issues.push(...check.issues.filter((x) => x.path.startsWith('services[')).map((x) => ({ ...x, path: x.path.replace(/^services/, 'actions') })));
       input.actions.forEach((a: unknown, i: number) => {
         if (!isObj(a)) return;
+        if (a.followProject !== undefined) issues.push({ path: 'actions[' + i + '].followProject', severity: 'error', code: 'CONFIG_INVALID', message: '跟随项目启停仅适用于长期服务' });
         if (a.description !== undefined && typeof a.description !== 'string') issues.push({ path: `actions[${i}].description`, severity: 'error', code: 'CONFIG_INVALID', message: '说明必须是字符串' });
         if (a.confirmWhenServicesRunning !== undefined && typeof a.confirmWhenServicesRunning !== 'boolean') issues.push({ path: `actions[${i}].confirmWhenServicesRunning`, severity: 'error', code: 'CONFIG_INVALID', message: '确认选项必须是布尔值' });
         if (a.timeoutSec !== undefined && (typeof a.timeoutSec !== 'number' || !Number.isInteger(a.timeoutSec) || a.timeoutSec < 1 || a.timeoutSec > 86400)) issues.push({ path: `actions[${i}].timeoutSec`, severity: 'error', code: 'CONFIG_INVALID', message: '最长运行时间须为 1–86400 的整数秒' });

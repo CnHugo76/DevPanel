@@ -98,7 +98,7 @@
   - 已注册且配置等价（忽略敏感值的“保持不变”标记）→ 200 `{created:false}`，返回已有项目。
   - 已注册但配置不同 → 409 `CONFIG_CONFLICT`，`details: { projectId, revision, diff: ConfigDiffEntry[] }`。绝不静默覆盖。
 - 更新是整份替换，但：请求里未出现的已有服务视为删除——为避免误删，删除正在运行的服务 → 409 `PROJECT_RUNNING`。
-- 运行中更新配置只影响下次启动；当前运行保留原配置快照。`ServiceView.configChangedSinceStart` 不比较 `ready`（v1.3-A），其余按该服务的有效配置（服务配置 + 项目级 env）与 `currentRun` 启动时快照是否不同计算，不比较项目 revision；没有 `currentRun` 时为 false。环境按服务覆盖项目后比较，cwd 按解析后的绝对路径、停止超时按实际默认值比较。只改项目名、其他服务或被服务覆盖的项目 env 不标记本服务；恢复为启动时的有效配置后标记清除。保存配置永远不会触发启动或重启。
+- 运行中更新配置只影响下次启动；当前运行保留原配置快照。`ServiceView.configChangedSinceStart` 不比较 `ready`（v1.3-A）和 `followProject`（v1.7-A），其余按该服务的有效配置（服务配置 + 项目级 env）与 `currentRun` 启动时快照是否不同计算，不比较项目 revision；没有 `currentRun` 时为 false。环境按服务覆盖项目后比较，cwd 按解析后的绝对路径、停止超时按实际默认值比较。只改项目名、其他服务或被服务覆盖的项目 env 不标记本服务；恢复为启动时的有效配置后标记清除。保存配置永远不会触发启动或重启。
 - 执行环境：`daemon 基础环境`（HOME、USER、LOGNAME、SHELL、TMPDIR、LANG、PATH）← `project.env` ← `service.env`，后者覆盖前者。基础 PATH 由 daemon 自身配置决定，并在 `ServiceResolution.pathUsed` 中如实返回；不随发起请求的终端变化。
 - 敏感值：请求中 `{secret:true, value}` 设置；`{secret:true}` 表示保持原值。独立 `/config/validate` 无项目上下文，对合法的无 value 标记一律接受；注册 / 更新时才检查对应项目或同 ID 服务的同名键是否已有敏感值，新键不得保持原值。若独立校验的有效 PATH 也是无 value 标记，则无法解析裸程序名，`programResolved=null`、`pathUsed=""`，不因此报 `COMMAND_NOT_FOUND`；保存时使用实际值完整校验。响应中一律只返回 `{secret:true}`。敏感值不得出现在任何响应、事件、日志 `sys` 行或 CLI 输出里。存储文件权限 0600。
 
@@ -124,6 +124,13 @@
 
 `POST /operations` 立即返回 202 和 `Operation`（`queued` 或 `running`）。HTTP 成功只代表“请求已接受”，最终结果看 `Operation.state` 与 `results`。
 
+### 项目启停范围（v1.7-A，project-scope-v1）
+
+- 长期服务的 `ServiceConfig.followProject?: boolean` 缺省为 true。false 表示独立控制。快捷操作不接受此字段。字段随配置保存、校验、导入导出，在 `ServiceView.followProject` 回显，省略等同 true。修改范围不执行命令，不计入 `configChangedSinceStart`。
+- `ActionRequest.serviceIds` 省略时按配置顺序选择跟随服务。start 沿用幂等语义，stop 和 force-stop 保留停止优先，restart 仅选请求被接受时为 running 的跟随服务。无目标时返回 400 BAD_REQUEST，不创建操作。显式非空、不重复的服务列表仅操作指定服务（可含独立服务），不按跟随标记二次过滤。管理服务退出并停止所有服务仍覆盖全部。
+- 项目视图的服务总数、运行计数、资源与聚合保持全量语义。面板的项目启停状态按跟随服务计算，辅助状态单列。独立服务的异常、进程归属、托管规则、历史与日志照常可见。
+- 新 daemon 声明 `GET /daemon` 能力 `project-scope-v1`。新客户端在提交含该字段的配置（包括导入和校验）及未指定服务的控制请求前检查能力，缺失时提示升级并拒绝。可显式指定服务操作。旧配置无需迁移。
+
 ### 4.1 串行与幂等
 - 每个服务一条串行队列。同一服务上的变更不会并发执行。
 - `start`：服务已在 `starting/running` → 该目标 `already-running`，`runId` 为现有运行；**不会产生第二个实例**（UI 与 CLI 并发时也一样）。
@@ -140,7 +147,7 @@
 2. 以前台方式创建进程（独立会话 / 进程组），写入 `sys` 行“已启动 · 运行 … · PID … · 命令”。
 3. 观察 `startGraceMs`（默认 1000ms）：期间退出 → `failed` + `EXITED_DURING_START`（退出码 0 也算，因为长期服务不应立刻结束；运行记录状态按退出码记为 exited/failed）。
 4. 否则 → `started`，服务状态 `running`。不做任何健康检查；登记了就绪条件的服务另行判断就绪（§13），不影响操作结果与服务状态。
-- 项目级 `start`：按配置顺序处理未运行的服务，不等待前一个“就绪”；某个失败不影响其他，不回滚已启动的服务；操作整体 `partial`。
+- 项目级 `start`：按配置顺序处理未运行的跟随服务，不等待前一个“就绪”；某个失败不影响其他，不回滚已启动的服务；操作整体 `partial`。
 
 ### 4.4 停止
 1. 向该运行拥有的进程范围（进程组 + 已核验的后代进程）发送 SIGTERM，写 `sys` 行。

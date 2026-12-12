@@ -3,7 +3,7 @@
 #
 #   apps/mac/scripts/bundle.sh            # build/DevPanel.app
 #   apps/mac/scripts/bundle.sh /absolute/output/directory
-#   VERSION=0.4.3-dev apps/mac/scripts/bundle.sh
+#   VERSION=0.4.4-dev apps/mac/scripts/bundle.sh
 #
 # Never starts the app, the daemon or any project.
 set -eu
@@ -11,7 +11,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE"
 
-VERSION=${VERSION:-0.4.3}
+VERSION=${VERSION:-0.4.4}
 BUILD_NUMBER=${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
 OUTPUT_DIR=${1:-"$HERE/build"}
 mkdir -p "$OUTPUT_DIR"
@@ -20,7 +20,12 @@ APP="$OUTPUT_DIR/DevPanel.app"
 WORK="$OUTPUT_DIR/work"
 
 echo "==> swift build -c release"
-swift build -c release --product DevPanel
+# Some SwiftPM links write the deployment target into both Mach-O version fields.
+# AppKit chooses its native window appearance from the linked SDK version.
+MINIMUM_MACOS=14.0
+SDK_VERSION=$(xcrun --sdk macosx --show-sdk-version)
+swift build -c release --product DevPanel \
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$MINIMUM_MACOS" -Xlinker "$SDK_VERSION"
 BIN_DIR=$(swift build -c release --show-bin-path)
 
 echo "==> assembling $APP"
@@ -51,7 +56,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   $ICON_KEY
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MINIMUM_MACOS</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>

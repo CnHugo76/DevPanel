@@ -1,8 +1,7 @@
 import DevPanelKit
 import SwiftUI
 
-/// Service details (ui-design v2 §4): header (dot, name, status, ■/▶ or 强制停止, ↻, ✕), meta
-/// line, tab bar and the selected tab. Keeps the log session pointed at the viewed run.
+/// Keep the log session pointed at the viewed run as navigation changes.
 struct InspectorView: View {
     let model: AppModel
     let ref: ServiceRef
@@ -15,7 +14,6 @@ struct InspectorView: View {
                 InspectorHeader(
                     model: model, project: project, service: service,
                     forceStop: { forceStop = $0 })
-                InspectorTabBar(model: model, ref: ref)
                 tabContent(project, service)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.window)
@@ -76,6 +74,10 @@ struct InspectorHeader: View {
     let forceStop: (ForceStopTarget) -> Void
 
     @Environment(\.isStale) private var stale
+    @Environment(ProjectLibrary.self) private var library
+    @State private var filesPresented = false
+    @State private var info = false
+    @State private var wide = false
 
     var body: some View {
         let actions = stale ? .none : service.availableActions
@@ -83,13 +85,31 @@ struct InspectorHeader: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 ServiceIdentityMark(color: Theme.process(ProcessPalette.index(of: service.id, in: project)))
-                Text(service.name)
+                Text(service.name).layoutPriority(1)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 TimeCell(model: model, rules: service.statusRefresh) { now in StatusPill(label: service.status(now: now)) }
-                ReadyBadge(ready: service.currentRun?.ready)
+                if service.currentRun?.ready?.state != .notConfigured {
+                    ReadyBadge(ready: service.currentRun?.ready)
+                }
+                if let port = model.listening(for: service, in: project.id)?.first?.port {
+                    Text(":" + String(port)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text2)
+                        .staleDimmed()
+                }
                 Spacer(minLength: 4)
+                if wide {
+                    InspectorTabBar(model: model, ref: ServiceRef(project.id, service.id))
+                        .frame(width: 440)
+                    Spacer(minLength: 4)
+                }
+                Button { filesPresented = true } label: {
+                    Label("配置文件", systemImage: "doc.text")
+                }.buttonStyle(.borderless).fixedSize()
+                Button { info = true } label: {
+                    Image(systemName: "info.circle")
+                }.buttonStyle(.borderless).help("运行信息与快捷地址")
+                    .popover(isPresented: $info, arrowEdge: .bottom) { metadata }
                 if service.availableActions.forceStop {
                     // Stop timed out: "■" becomes the red "强制停止" (confirmed).
                     ForceStopButton(enabled: !stale) {
@@ -97,24 +117,36 @@ struct InspectorHeader: View {
                     }
                 } else if service.state.isStartable {
                     IconButton(
-                        symbol: "▶", role: .play, help: reason ?? "启动", enabled: actions.start,
+                        symbol: "play.fill", role: .play, help: reason ?? "启动", enabled: actions.start,
                         pending: model.isPending(request(.start))
                     ) { run(.start) }
                 } else {
                     IconButton(
-                        symbol: "■", role: .stop, help: reason ?? "停止", enabled: actions.stop,
+                        symbol: "stop.fill", role: .stop, help: reason ?? "停止", enabled: actions.stop,
                         pending: model.isPending(request(.stop))
                     ) { run(.stop) }
                 }
                 IconButton(
-                    symbol: "↻", help: reason ?? "重启", enabled: actions.restart,
+                    symbol: "arrow.clockwise", help: reason ?? "重启", enabled: actions.restart,
                     pending: model.isPending(request(.restart))
                 ) { run(.restart) }
-                IconButton(symbol: "✕", help: "关闭详情") { model.select(nil) }
             }
+            if service.hold != nil { SupervisionNote(model: model, project: project, service: service) }
+            if !wide { InspectorTabBar(model: model, ref: ServiceRef(project.id, service.id)) }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 6)
+        .onGeometryChange(for: Bool.self) { $0.size.width > 918 } action: { wide = $0 }
+        .sheet(isPresented: $filesPresented) {
+            ConfigurationPreview(model: model, project: project, service: service, library: library)
+        }
+        .onChange(of: service.id) { info = false }
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: 8) {
             TimeCell(model: model, rules: service.uptimeRefresh) { now in Text(service.actorNote(now: now)).font(.system(size: 11)).foregroundStyle(Theme.text3) }
             ProjectIdentityCaption(project: project)
-            SupervisionNote(model: model, project: project, service: service)
+            ReadyBadge(ready: service.currentRun?.ready)
             InspectorMeta(model: model, project: project, service: service)
             ServiceLinkControl(model: model, ref: ServiceRef(project.id, service.id), serviceName: service.name)
             if let assessment = ServiceAssessment.make(service) {
@@ -130,8 +162,7 @@ struct InspectorHeader: View {
                 .padding(.vertical, 5)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(14).frame(width: 410)
     }
 
     private func request(_ action: ActionKind) -> ActionRequest {
@@ -188,30 +219,15 @@ struct InspectorTabBar: View {
     let ref: ServiceRef
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(model.serviceTabs(ref)) { tab in
-                let on = model.inspector.tab == tab
-                Button {
-                    model.selectServiceTab(tab, for: ref)
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                        .foregroundStyle(on ? Theme.text : Theme.text2)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .overlay(alignment: .bottom) {
-                            Rectangle().fill(on ? Theme.accent : .clear).frame(height: 2)
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
+        Picker("服务详情", selection: Binding(
+            get: { model.inspector.tab },
+            set: { model.selectServiceTab($0, for: ref) }
+        )) {
+            ForEach(model.serviceTabs(ref)) { tab in Text(tab.title).tag(tab) }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+        .labelsHidden().pickerStyle(.segmented)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 

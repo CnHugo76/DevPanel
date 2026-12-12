@@ -233,10 +233,11 @@ public struct ServiceConfig: Codable, Hashable, Sendable, Identifiable {
     public var env: EnvMap?
     public var stopTimeoutSec: Int?
     public var ready: ReadyConfig?
+    public var followProject: Bool?
 
     public init(
         id: ServiceID, name: String, cwd: String, command: [String], env: EnvMap? = nil,
-        stopTimeoutSec: Int? = nil, ready: ReadyConfig? = nil
+        stopTimeoutSec: Int? = nil, ready: ReadyConfig? = nil, followProject: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -245,6 +246,7 @@ public struct ServiceConfig: Codable, Hashable, Sendable, Identifiable {
         self.env = env
         self.stopTimeoutSec = stopTimeoutSec
         self.ready = ready
+        self.followProject = followProject
     }
 }
 

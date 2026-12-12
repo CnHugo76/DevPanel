@@ -20,17 +20,37 @@ public final class ViewPreferences {
     }
     /// Secondary table display is scoped to this session.
     public var metricProjects: Set<ProjectID> = []
+    private static let failuresKey = "overview.acknowledgedFailures"
+    private var acknowledgedFailures: [ProjectID: [ServiceID: String]]
     private var expandedProjects: Set<ProjectID>
     public private(set) var expandedOptions: Set<ProjectID>
     public private(set) var inspectorWidth: Double
     public private(set) var projectInspectorWidth: Double
     public let serviceLinks: ServiceLinkPreferences
     public let organization: ProjectOrganization
+    public let library: ProjectLibrary
+    public var overviewFilter: OverviewStateFilter = .all
+    public var switchingProject = false
+    public var locateProject: ProjectID?
+    public var locateGeneration = 0
+
+    public func reveal(_ project: ProjectView) {
+        if let group = organization.groupID(for: project), organization.isCollapsed(group) {
+            organization.toggleCollapsed(group)
+        }
+        setCollapsed(project.id, false)
+        overviewFilter = .all
+        library.visit(project.id)
+        locateProject = project.id
+        locateGeneration += 1
+    }
 
     @ObservationIgnored private let defaults: UserDefaults?
 
     public init(defaults: UserDefaults? = .standard) {
         self.defaults = defaults
+        acknowledgedFailures = defaults?.dictionary(forKey: Self.failuresKey) as? [String: [String: String]] ?? [:]
+        library = ProjectLibrary(defaults: defaults)
         serviceLinks = ServiceLinkPreferences(defaults: defaults)
         organization = ProjectOrganization(defaults: defaults)
         detailed = defaults?.bool(forKey: "window.detailed") ?? false
@@ -40,6 +60,17 @@ public final class ViewPreferences {
         inspectorWidth = stored > 0 ? Self.clampInspector(stored) : Self.inspectorDefault
         let projectWidth = defaults?.double(forKey: "inspector.projectWidth") ?? 0
         projectInspectorWidth = projectWidth > 0 ? Self.clampInspector(projectWidth) : 580
+    }
+
+    public func acknowledge(_ problem: OverviewProblem) {
+        guard let key = problem.failureKey else { return }
+        acknowledgedFailures[problem.ref.projectId, default: [:]][problem.ref.serviceId] = key
+        defaults?.set(acknowledgedFailures, forKey: Self.failuresKey)
+    }
+
+    public func isAcknowledged(_ problem: OverviewProblem) -> Bool {
+        guard let key = problem.failureKey else { return false }
+        return acknowledgedFailures[problem.ref.projectId]?[problem.ref.serviceId] == key
     }
 
     public func isCollapsed(_ id: ProjectID) -> Bool { !expandedProjects.contains(id) }

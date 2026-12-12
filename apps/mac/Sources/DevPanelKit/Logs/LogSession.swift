@@ -5,6 +5,7 @@ import Observation
 public struct LogTarget: Hashable, Sendable {
     public var owner: LogOwner
     public var runId: RunID
+    public init(owner: LogOwner, runId: RunID) { self.owner = owner; self.runId = runId }
     public init(projectId: ProjectID, serviceId: ServiceID, runId: RunID) {
         owner = .service(ServiceRef(projectId, serviceId)); self.runId = runId
     }
@@ -106,14 +107,14 @@ public final class LogSession {
     // MARK: Target
 
     /// Shows `target` (nil closes). Re-opening the same target does nothing.
-    public func open(_ target: LogTarget?) {
+    public func open(_ target: LogTarget?, around seq: Int? = nil) {
         if target == self.target { return }
         close()
         guard let target else { return }
         self.target = target
         status.loading = true
         let g = gen
-        Task { await self.loadTail(g) }
+        Task { await self.loadTail(g, around: seq) }
     }
 
     /// Closes the stream and forgets everything.
@@ -219,7 +220,7 @@ public final class LogSession {
 
     // MARK: First page
 
-    private func loadTail(_ g: Int) async {
+    private func loadTail(_ g: Int, around seq: Int? = nil) async {
         guard g == gen, let target else { return }
         guard let client = clientProvider() else {
             scheduleTailRetry(g)
@@ -228,11 +229,17 @@ public final class LogSession {
         tailInFlight = true
         defer { if g == gen { tailInFlight = false } }
         do {
-            let page = try await client.logs(target.runId, limit: Self.pageSize)
+            var page = try await client.logs(target.runId, limit: Self.pageSize)
+            guard g == gen, page.runId == target.runId else { return }
+            // A bookmark can be far outside the most recent page. Fetch just its context.
+            if let seq, seq > 0, let first = page.firstSeq, seq < first, page.hasMoreBefore {
+                let earlier = try await client.logs(target.runId, after: max(0, seq - 80), limit: Self.pageSize)
+                if earlier.runId == target.runId && earlier.lines.contains(where: { $0.seq == seq }) { page = earlier }
+            }
             guard g == gen, page.runId == target.runId else { return }
             let entries = await LogEntry.parse(page.lines)
             guard g == gen else { return }
-            buffer.reset(entries, hasMoreBefore: page.hasMoreBefore)
+            buffer.reset(entries, hasMoreBefore: page.hasMoreBefore, hasMoreAfter: page.hasMoreAfter)
             status.loading = false
             status.error = nil
             status.truncated = page.truncated
@@ -240,7 +247,7 @@ public final class LogSession {
             status.lastLineAt = Timestamps.date(entries.last?.line.ts)
             epoch &+= 1
             changed()
-            if !page.runEnded { startStream(g) }
+            if !page.runEnded && !buffer.detached { startStream(g) }
         } catch is CancellationError {
             return
         } catch {

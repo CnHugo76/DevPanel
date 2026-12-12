@@ -4,6 +4,8 @@
 
 DevPanel 为开发者和 AI 提供共用的本地项目运行入口。macOS 原生程序与 JSON CLI 使用同一个管理服务。
 
+v0.4.4 源码版支持 ⌘K 查找项目、固定常用项目、按服务预览配置文件和按运行保留日志搜索。面板、CLI 和 AI 共用启停范围。已有服务默认跟随项目，可将 SSH 隧道等服务设为独立控制。项目重启仅影响正在运行的跟随服务。
+
 [v0.4.3](https://github.com/CnHugo76/DevPanel/releases/tag/v0.4.3) 包含紧凑总览、本机项目分组和排序、服务快捷地址，以及快捷操作的本次运行参数。Apple Silicon 安装包内置 Node、CLI 和 daemon。
 
 ## 已支持功能

@@ -100,6 +100,8 @@ struct LogTextView: NSViewRepresentable {
     let currentMatch: LogMatch?
     let searchVersion: Int
     let controller: LogTextController
+    let bookmark: LogBookmark?
+    let onLeave: @MainActor (LogBookmark?) -> Void
     /// The user scrolled: at the bottom (follow again) or away from it (stop following).
     let onUserScroll: @MainActor (_ atBottom: Bool) -> Void
     /// Scrolled near the top: load the older page.
@@ -218,11 +220,17 @@ struct LogTextView: NSViewRepresentable {
         }
 
         func teardown() {
+            if following { parent?.onLeave(nil) }
+            else if let anchor = captureAnchor() {
+                parent?.onLeave(LogBookmark(seq: anchor.seq, offset: anchor.delta))
+            }
+            parent = nil
             NotificationCenter.default.removeObserver(self)
         }
 
         // MARK: Apply
 
+        private var initialPositionApplied = false
         func apply(_ p: LogTextView) {
             following = p.follow
             if appliedWrap != p.wrap { setWrap(p.wrap) }
@@ -233,6 +241,26 @@ struct LogTextView: NSViewRepresentable {
                 highlightedRevision = p.revision
             }
             if changed, p.follow { scrollToBottom() }
+            if !initialPositionApplied, !seqs.isEmpty {
+                initialPositionApplied = true
+                if let bookmark = p.bookmark {
+                    following = false
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, let parent = self.parent else { return }
+                        guard parent.buffer.index(ofSeq: bookmark.seq) != nil else {
+                            parent.onUserScroll(true)
+                            self.scrollToBottom()
+                            return
+                        }
+                        parent.onUserScroll(false)
+                        if let offset = bookmark.offset {
+                            self.restore(Anchor(seq: bookmark.seq, delta: offset))
+                        } else {
+                            self.reveal(LogMatch(seq: bookmark.seq, location: 0, length: 0))
+                        }
+                    }
+                }
+            }
         }
 
         private func syncProjection(_ p: LogTextView) -> Bool {

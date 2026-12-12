@@ -36,6 +36,7 @@ for (const client of ["ui", "cli"] as const)
       services: ["held", "live"].map((id) => ({
         id,
         name: id,
+        followProject: id !== "live",
         cwd: ".",
         command: [
           process.execPath,
@@ -51,7 +52,7 @@ for (const client of ["ui", "cli"] as const)
       while (!terminal(op) && Date.now() < deadline) await sleep(10);
       assert.equal(op.state, "succeeded");
     }
-    await action("start");
+    await action("start", ["held", "live"]);
     await action("stop", ["held"]);
     const hold = m.view(pid).services[0]!.hold;
     m.setPolicy(

@@ -89,6 +89,18 @@ public struct OperationSummary: Sendable, Equatable {
 }
 
 extension Operation {
+    /// A successful launch describes the overview only while its target runs are still current.
+    public func overviewSummary(in project: ProjectView) -> OperationSummary? {
+        if state == .succeeded, action == .start || action == .restart {
+            for result in results where result.outcome == .started || result.outcome == .alreadyRunning {
+                guard let service = project.service(result.serviceId),
+                      service.state == .running || service.state == .starting,
+                      let run = service.currentRun, result.runId == nil || result.runId == run.id else { return nil }
+            }
+        }
+        return summary { project.service($0)?.name ?? $0 }
+    }
+
     public func summary(nameOf: (ServiceID) -> String) -> OperationSummary {
         let verb = action.verb
         let items = results.map {

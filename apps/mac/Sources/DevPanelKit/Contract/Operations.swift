@@ -37,7 +37,7 @@ public enum ActionKind: OpenEnum {
 
 public struct ActionRequest: Codable, Hashable, Sendable {
     public var projectId: ProjectID
-    /// nil = every service of the project (config order).
+    /// nil = following services in config order. Project restart selects running services only.
     public var serviceIds: [ServiceID]?
     public var action: ActionKind
     public var overrideHold: Bool? = nil

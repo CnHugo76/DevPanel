@@ -113,6 +113,28 @@ struct LogSessionTests {
         transport.failAll()
     }
 
+    @Test func historicalPositionLoadsOneContextPageWithoutStreamingAcrossAGap() async throws {
+        let session = makeSession()
+        defer { session.close(); transport.failAll() }
+        session.open(a, around: 130)
+        await eventually { transport.pendingPaths.count == 1 }
+        try transport.respond("/runs/r_A/logs", page("r_A", 5001...6000, hasMoreBefore: true))
+        await eventually { transport.pendingPaths.first?.contains("after=50") == true }
+        var context = page("r_A", 51...1050, hasMoreBefore: true)
+        context.hasMoreAfter = true
+        try transport.respond("after=50", context)
+        await eventually { !session.status.loading }
+        #expect(session.buffer.index(ofSeq: 130) != nil)
+        #expect(session.buffer.detached)
+        #expect(transport.streams.current.isEmpty)
+        session.reloadTail()
+        await eventually { transport.pendingPaths.count == 1 }
+        try transport.respond("/runs/r_A/logs", page("r_A", 5021...6020, hasMoreBefore: true))
+        await eventually { transport.streams.current.count == 1 }
+        #expect(!session.buffer.detached)
+        #expect(transport.streamPaths == ["/runs/r_A/logs/stream?afterSeq=6020"])
+    }
+
     @Test func lateResponseForThePreviousRunIsDropped() async throws {
         let session = makeSession()
         session.open(a)
@@ -338,6 +360,31 @@ struct AppModelInspectorTests {
         #expect(m.viewedRunId(for: ref) == current.id)
         m.chooseRun(current.id, for: ref)
         #expect(m.inspector.runChoice[ref] == nil)
+    }
+
+    @Test func diagnosticRunRemainsSelectedAfterRestart() throws {
+        let m = try model()
+        let ref = ServiceRef("p_ordersvc2a", "backend")
+        var project = try #require(m.project(ref.projectId))
+        let index = try #require(project.services.firstIndex { $0.id == ref.serviceId })
+        var run = try #require(project.services[index].currentRun)
+        let digest = LogDigest(runId: run.id, scannedLines: 30, errorBlocks: 1, blocks: [
+            .init(kind: .error, firstSeq: 14, lastSeq: 15, occurrences: 1, lastOccurrenceSeq: 14, lines: [])
+        ], omitted: .init(errorBlocks: 0, bytes: 0), truncated: false, runEnded: true)
+        m.openDiagnosis(ref, digest: digest)
+        let target = try #require(m.inspector.logs.target)
+        #expect(m.inspector.bookmark(for: target)?.seq == 14)
+        run.endedAt = "2026-10-20T00:00:00.000Z"
+        run.state = .failed
+        m.inspector.fetchedRuns[ref] = [run]
+        project.services[index].lastRun = run
+        project.services[index].currentRun?.id = "r_newer"
+        m.apply(.projectUpsert(project))
+        #expect(m.viewedRunId(for: ref) == run.id)
+        #expect(m.isViewingHistory(ref))
+        m.chooseRun(nil, for: ref)
+        #expect(m.viewedRunId(for: ref) == "r_newer")
+        m.select(nil)
     }
 
     @Test func openLogsSelectsAndSwitchesTab() throws {

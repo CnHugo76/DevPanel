@@ -41,27 +41,22 @@ extension View {
     func staleDimmed() -> some View { modifier(StaleDimmed()) }
 }
 
-/// `● 运行中` — glyph + text in a rounded pill (mockup `.st-pill`).
+/// Status is readable without relying on the indicator color.
 struct StatusPill: View {
     let label: StatusLabel
     var compact = false
     @Environment(\.isStale) private var stale
 
     var body: some View {
-        let c = Theme.colors(stale ? .gray : label.tone)
-        HStack(spacing: compact ? 3 : 5) {
-            Text(label.glyph.symbol).font(.system(size: compact ? 9 : 10))
+        let tone: DisplayTone = stale ? .gray : label.tone
+        HStack(spacing: compact ? 4 : 6) {
+            Circle().fill(tone == .gray ? Theme.text3 : Theme.colors(tone).fg)
+                .frame(width: 6, height: 6).accessibilityHidden(true)
             Text(label.text).lineLimit(1).truncationMode(.tail)
         }
-        .font(.system(size: compact ? 11 : 11.5, weight: label.tone == .amberStrong ? .semibold : .regular))
+        .font(compact ? .caption : .callout)
         .monospacedDigit()
-        .foregroundStyle(c.fg)
-        .padding(.horizontal, compact ? 2 : 8)
-        .padding(.vertical, 2)
-        .background(c.bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(c.border, style: StrokeStyle(lineWidth: 1, dash: label.tone == .purple ? [3, 2] : [])))
+        .foregroundStyle(tone == .gray ? Theme.text2 : Theme.text)
         .help(label.text)
         .staleDimmed()
     }
@@ -107,7 +102,7 @@ struct IconButton: View {
                 if pending {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Text(symbol).font(.system(size: 12.5))
+                    Image(systemName: symbol).font(.system(size: 12, weight: .medium))
                 }
             }
             .frame(width: size, height: size)
@@ -128,17 +123,17 @@ struct IconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(color)
+            .foregroundStyle(enabled ? color : Theme.text3)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(hover && enabled ? Theme.graySoft : .clear))
-            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.3)
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.8)
             .onHover { hover = $0 && hoverEnabled }
     }
 
     private var color: Color {
         switch role {
-        case .play: Theme.green
+        case .play: Theme.accent
         case .stop: Theme.red
         case .plain: Theme.text2
         }
@@ -153,7 +148,7 @@ struct MoreMenu<Content: View>: View {
 
     var body: some View {
         Menu(content: content) {
-            Text("⋯").font(.system(size: 13))
+            Image(systemName: "ellipsis").font(.body.weight(.medium))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -352,22 +347,6 @@ extension View {
             self
         }
     }
-}
-
-/// Lets the custom title bar drag the window (the system title bar is hidden).
-struct WindowDragArea: NSViewRepresentable {
-    final class DragView: NSView {
-        override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 {
-                window?.performZoom(nil)
-            } else {
-                window?.performDrag(with: event)
-            }
-        }
-    }
-
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 struct ReadyBadge: View {

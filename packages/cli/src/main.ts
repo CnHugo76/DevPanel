@@ -33,7 +33,7 @@ import { startReport, reportText } from "./ready-report.ts";
 import { digestText } from "./digest-text.ts";
 import { waitTask } from "./task-commands.ts";
 import { exportProject, importProject } from './portable-commands.ts';
-import { hasActionParams, readActionParams, requireActionParams } from './action-input.ts';
+import { requireConfigCapabilities, readActionParams, requireActionParams, requireProjectScope } from './action-input.ts';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const usage = () =>
   new ClientError({
@@ -177,7 +177,7 @@ async function main() {
     print(
       "DevPanel：本地项目运行面板\n\n" +
         usage().message +
-        "\n\n控制命令支持 --service <id>（可重复）、--no-wait、--timeout <秒>、--json。\n启动/重启支持 --wait-ready、--ready-timeout <秒>。日志支持 --digest、--after-seq <行号>、--max-bytes <字节>、--json。保留日志检索：--search <文本> [--case-sensitive] [--after-seq <行号>] [--through-seq <快照行号>] [--limit 1–100] [--context 0–5]；不能与 --follow/--digest/--tail 合用。\n快捷操作参数：action run <项目ID> <操作ID> --params <JSON对象> 或 --params-file <文件|->（stdin），可加 --if-revision；仅用于本次运行。\n配置分享：project export <id> --file <新文件>；project import --config <文件> --root <目录> [--inputs <本机输入>] 默认预览，保存加 --apply；更新需 --if-revision。实例显示用成对的 --group / --instance。\n工作归属：--task <ID> [--task-label <名称>]；activity --task 只筛选工作动态。\nMaven 支持 --maven-project <工程ID> 选择已登记工程，--module <模块ID> 选择工程内模块。\n所有服务控制均经由 daemon；注册和更新不会执行项目命令。",
+        "\n\n默认只控制跟随项目的服务，重启仅针对运行中的跟随服务。独立服务请明确指定。\n控制命令支持 --service <id>（可重复）、--no-wait、--timeout <秒>、--json。\n启动/重启支持 --wait-ready、--ready-timeout <秒>。日志支持 --digest、--after-seq <行号>、--max-bytes <字节>、--json。保留日志检索：--search <文本> [--case-sensitive] [--after-seq <行号>] [--through-seq <快照行号>] [--limit 1–100] [--context 0–5]；不能与 --follow/--digest/--tail 合用。\n快捷操作参数：action run <项目ID> <操作ID> --params <JSON对象> 或 --params-file <文件|->（stdin），可加 --if-revision；仅用于本次运行。\n配置分享：project export <id> --file <新文件>；project import --config <文件> --root <目录> [--inputs <本机输入>] 默认预览，保存加 --apply；更新需 --if-revision。实例显示用成对的 --group / --instance。\n工作归属：--task <ID> [--task-label <名称>]；activity --task 只筛选工作动态。\nMaven 支持 --maven-project <工程ID> 选择已登记工程，--module <模块ID> 选择工程内模块。\n所有服务控制均经由 daemon；注册和更新不会执行项目命令。",
     );
     return;
   }
@@ -259,12 +259,12 @@ async function main() {
       print(result.value); process.exitCode = result.code; return;
     }
     if (arg === "register" && p.length === 2) {
-      const config = load(v.config); if (hasActionParams(config)) await requireActionParams();
+      const config = load(v.config); await requireConfigCapabilities(config);
       print(await api("/projects", "POST", config));
       return;
     }
     if (arg === "validate" && p.length === 2) {
-      const config = load(v.config); if (hasActionParams(config)) await requireActionParams();
+      const config = load(v.config); await requireConfigCapabilities(config);
       const result = await api<{ ok: boolean }>(
         "/config/validate",
         "POST",
@@ -283,7 +283,7 @@ async function main() {
     if (arg === "update") {
       const revision = numeric(v["if-revision"], NaN);
       if (!Number.isInteger(revision) || revision < 1) throw usage();
-      const config = load(v.config); if (hasActionParams(config)) await requireActionParams();
+      const config = load(v.config); await requireConfigCapabilities(config);
       print(
         await api(`/projects/${id}`, "PUT", {
           ifRevision: revision,
@@ -305,7 +305,7 @@ async function main() {
     if (arg === "rules") {
       const project = await api<Project>(`/projects/${id}`);
       print(
-        `本项目的长期运行服务统一由 DevPanel 管理。\n\n项目 ID：${project.id}\n\n启动前先运行 devpanel status ${project.id} --json。\n启动、停止、重启、查看日志和资源使用 DevPanel CLI，不另用 nohup、&、tmux 或 Agent 临时后台任务启动同一服务。\nDevPanel 不可用时报告问题，不绕过它启动项目。\n不要接管或结束不属于本项目受管运行的进程。\n用户主动停止后，结束当前自动启动/重启流程，不自行循环重试。\n用户明确重新要求启动时，读取最新状态后通过 DevPanel 发起新请求。\n修改配置应更新已注册项目，不注册重复项目。\n注册和更新配置不等于执行授权。\n接入新项目时登记就绪条件（日志文字或监听端口）；注册不启动服务。\n启动和重启使用 --wait-ready --json，停止仍用 stop。退出码 11 表示就绪超时，服务可能仍在运行，不自动停止或重启；退出码 12 表示失败目标全部被托管规则拒绝，报告原因，不绕过规则。\n读日志优先使用 --digest，记下 lastSeq；修改并重试后用 --after-seq <lastSeq> 读取同一运行的增量，换运行时重新开始。\n请在 agent 配置里设置 DEVPANEL_AGENT，名称只用于记录。支持新开关的版本可设置 DEVPANEL_TASK/DEVPANEL_TASK_LABEL 关联当前工作；工作标识不改变托管授权。常改的配置请提炼为选项（params）并写明说明；不要覆盖用户改过的值。\n使用 devpanel param list/set/remove 管理选项；修改只在下次启动生效。`,
+        `本项目的长期运行服务统一由 DevPanel 管理。\n\n项目 ID：${project.id}\n\n启动前先运行 devpanel status ${project.id} --json。\n启动、停止、重启、查看日志和资源使用 DevPanel CLI，不另用 nohup、&、tmux 或 Agent 临时后台任务启动同一服务。\nDevPanel 不可用时报告问题，不绕过它启动项目。\n不要接管或结束不属于本项目受管运行的进程。\n用户主动停止后，结束当前自动启动/重启流程，不自行循环重试。\n用户明确重新要求启动时，读取最新状态后通过 DevPanel 发起新请求。\n修改配置应更新已注册项目，不注册重复项目。\n注册和更新配置不等于执行授权。\n接入新项目时登记就绪条件（日志文字或监听端口）；注册不启动服务。\n项目操作保留 followProject 为 false 的独立服务，项目重启只重启正在运行的跟随服务。单独控制时明确传 --service <id>，旧版未支持范围时也应明确指定目标。\n启动和重启使用 --wait-ready --json，停止仍用 stop。退出码 11 表示就绪超时，服务可能仍在运行，不自动停止或重启；退出码 12 表示失败目标全部被托管规则拒绝，报告原因，不绕过规则。\n读日志优先使用 --digest，记下 lastSeq；修改并重试后用 --after-seq <lastSeq> 读取同一运行的增量，换运行时重新开始。\n请在 agent 配置里设置 DEVPANEL_AGENT，名称只用于记录。支持新开关的版本可设置 DEVPANEL_TASK/DEVPANEL_TASK_LABEL 关联当前工作；工作标识不改变托管授权。常改的配置请提炼为选项（params）并写明说明；不要覆盖用户改过的值。\n使用 devpanel param list/set/remove 管理选项；修改只在下次启动生效。`,
       );
       return;
     }
@@ -402,6 +402,7 @@ async function main() {
   const id = need(arg);
   if (v["override-hold"] && !["start", "restart"].includes(cmd)) throw usage();
   if (["start", "stop", "restart", "force-stop"].includes(cmd)) {
+    if (!v.service) await requireProjectScope();
     let op = await api<Operation>("/operations", "POST", {
       projectId: arg,
       action: cmd,

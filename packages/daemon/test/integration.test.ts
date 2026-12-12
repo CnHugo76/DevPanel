@@ -39,6 +39,7 @@ import { stopFixtureProcesses } from "./helpers/cleanup.ts";
 test('portable CLI export/import previews without execution, requires local inputs and protects revisions/user values', async t => {
   const s = await setup(); t.after(s.cleanup);
   const original = s.config();
+  original.services[0]!.followProject = false;
   original.env = { TOKEN: { secret: true, value: 'portable-private-token' } };
   original.params = [{ key: 'port', label: 'Port', type: 'number', value: 3000 }];
   const first = (await s.api('/projects', 'POST', original)).data.project;
@@ -61,6 +62,7 @@ test('portable CLI export/import previews without execution, requires local inpu
   assert.equal(s.server.manager.projects.size, 1);
   const applied = await s.command(...args, '--inputs', inputs, '--apply', '--group', 'Demo', '--instance', 'feature'); assert.equal(applied.code, 0, applied.stdout);
   const id = JSON.parse(applied.stdout).projectId;
+  assert.equal(s.server.manager.project(id).config.services[0]?.followProject, false);
   assert.deepEqual((await s.api(`/projects/${id}/view`)).data.instance, { group: 'Demo', name: 'feature' });
   assert.equal(s.server.manager.projects.size, 2); assert.equal(s.server.manager.runs.size, 0);
   const noRevision = await s.command(...args, '--inputs', inputs, '--apply'); assert.equal(noRevision.code, 2);
@@ -398,7 +400,8 @@ test("stop timeout remains stopping; force-stop and cancellation during restart"
   const stopResult = JSON.parse(stop.stdout).results[0];
   assert.equal(stopResult.outcome, "stop-timeout");
   assert.deepEqual(stopResult.error.details, { timeoutSec: 1, remaining: 1 });
-  const restartTimeout = await s.action(pid, "restart");
+  assert.equal((await s.api("/operations", "POST", { projectId: pid, action: "restart" })).status, 400);
+  const restartTimeout = await s.action(pid, "restart", ["backend"]);
   assert.equal(restartTimeout.results[0]?.outcome, "failed");
   assert.equal(restartTimeout.results[0]?.runId, stopResult.runId);
   assert.deepEqual(restartTimeout.results[0]?.error?.details, {
@@ -1973,4 +1976,54 @@ test("ps fallback discovers a short-lived parent’s detached child and stops wi
   assert.notEqual((await scanProcesses()).get(child.pid)?.ppid, root, "parent has exited");
   assert.equal((await s.action(id, "stop")).state, "succeeded");
   assert.notEqual((await scanProcesses()).get(child.pid)?.startedAt, child.startedAt);
+});
+
+test("project controls preserve independent runs across UI, CLI and config edits", async t => {
+  const s = await setup();
+  t.after(s.cleanup);
+  const cfg = s.config("silent");
+  const api = cfg.services[0]!;
+  const tunnel = { ...api, id: "ssh", name: "Tunnel", followProject: false };
+  cfg.services.push(tunnel, { ...api, id: "web", name: "Web" });
+  assert.equal((await s.api("/config/validate", "POST", {
+    ...cfg, services: [{ ...tunnel, followProject: "false" }],
+  })).data.ok, false);
+  const project = (await s.api("/projects", "POST", cfg)).data.project;
+  const pid = project.id;
+  const view = () => s.server.manager.view(pid);
+  const channel = () => view().services[1]!;
+  assert.ok(s.server.manager.info().capabilities?.includes("project-scope-v1"));
+  assert.equal(channel().followProject, false);
+  assert.equal((await s.command("restart", pid, "--json")).code, 2);
+  assert.equal((await s.api("/operations", "POST", { projectId: pid, action: "start", serviceIds: [] })).status, 400);
+  await s.action(pid, "start", ["web"]);
+  assert.deepEqual((await s.action(pid, "restart")).serviceIds, ["web"]);
+  assert.equal(view().services[0]?.currentRun, null);
+  assert.deepEqual((await s.action(pid, "start")).serviceIds, ["backend", "web"]);
+  assert.deepEqual((await s.action(pid, "stop")).serviceIds, ["backend", "web"]);
+  assert.equal(channel().lastRun, null);
+  assert.equal(channel().hold, null);
+  await s.action(pid, "start", ["ssh"]);
+  const original = channel().currentRun!.id;
+  for (const sid of ["backend", "web"]) s.server.manager.releaseHold(pid, sid, { client: "ui", agent: null });
+  for (const cmd of ["start", "restart", "stop"]) {
+    const result = await s.command(cmd, pid, "--json");
+    assert.equal(result.code, 0, result.stdout);
+    assert.deepEqual(JSON.parse(result.stdout).serviceIds, ["backend", "web"]);
+    assert.equal(channel().currentRun?.id, original);
+    assert.equal(channel().hold, null);
+  }
+  const update = (ifRevision: number, followProject: boolean) => s.api(`/projects/${pid}`, "PUT", {
+    ifRevision, config: { ...cfg, services: cfg.services.map(service => ({ ...service, followProject })) },
+  });
+  assert.equal((await update(1, false)).status, 200);
+  for (const action of ["start", "restart", "stop", "force-stop"]) {
+    assert.equal((await s.api("/operations", "POST", { projectId: pid, action })).status, 400);
+  }
+  assert.equal(channel().currentRun?.id, original);
+  assert.equal((await update(2, true)).status, 200);
+  assert.equal(channel().currentRun?.id, original);
+  assert.equal(channel().configChangedSinceStart, false);
+  assert.equal((await s.command("stop", pid, "--service", "ssh", "--json")).code, 0);
+  assert.equal(channel().currentRun, null);
 });

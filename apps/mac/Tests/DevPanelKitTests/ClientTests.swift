@@ -28,6 +28,7 @@ struct ClientTests {
     func mutatingHeaders() async throws {
         let t = FakeTransport { r in
             switch (r.httpMethod, r.url?.path) {
+            case ("GET", "/api/v1/daemon"): (200, try projectScopeDaemonInfo())
             case ("POST", "/api/v1/operations"): (202, try Fixture.data("recorded/operation-created.json"))
             case ("DELETE", "/api/v1/projects/p_x"): (204, Data())
             case ("DELETE", _), ("PATCH", _), ("POST", _), ("PUT", _): (200, try Fixture.data("recorded/param-patch.json"))
@@ -42,7 +43,8 @@ struct ClientTests {
         _ = try await c.addParam("p_x", AddParamRequest(ifRevision: 2, param: ParamConfig(key: "k", label: "K", type: .string, value: .string("v"))))
         _ = try await c.deleteParam("p_x", key: "port", ifRevision: 3, inline: true)
         try await c.deleteProject("p_x")
-        let requests = t.requests.current
+        #expect(t.requests.current.first?.url?.path == "/api/v1/daemon")
+        let requests = t.requests.current.filter { $0.httpMethod != "GET" }
         #expect(requests.count == 6)
         for r in requests {
             #expect(r.value(forHTTPHeaderField: "X-DevPanel-Client") == "ui", "\(r.httpMethod ?? "") \(r.url?.path ?? "")")

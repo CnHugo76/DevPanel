@@ -170,7 +170,7 @@ export function createMockServer(opts: ServerOptions) {
     if (body.stopServices) {
       engine.stopAllTasks(actor);
       for (const p of engine.projects) {
-        const op = engine.submit({ projectId: p.project.id, action: 'stop' }, actor, true);
+        const op = engine.submit({ projectId: p.project.id, action: 'stop', serviceIds: p.project.config.services.map(s => s.id) }, actor, true);
         ops.push(await engine.waitOperation(op.id, 60000));
       }
     }

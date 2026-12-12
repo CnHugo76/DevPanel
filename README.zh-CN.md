@@ -15,6 +15,8 @@ AI 通过 CLI 注册、启动与查询，人通过原生界面查看、调整和
 
 [功能清单与 v0.4 优化建议](docs/features.zh-CN.md) · [试用演示](examples/demo/README.md) · [文档导航](docs/README.md) · [参与贡献](CONTRIBUTING.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
+在 [v0.4.4 源码版](https://github.com/CnHugo76/DevPanel/tree/v0.4.4) 中，按 ⌘K 查找项目，一键启停主服务，直接预览配置文件。要让 SSH 隧道独立运行，在「跟随项目启停」中取消勾选该服务。
+
 [下载 v0.4.3（Apple Silicon）](https://github.com/CnHugo76/DevPanel/releases/tag/v0.4.3) · macOS 14+ · [快速开始](docs/quickstart.zh-CN.md)
 
 ![25 秒 DevPanel 演示：CLI 启动、就绪与端口、日志搜索、运行记录、原生界面停止服务](docs/images/devpanel-demo.gif)
@@ -77,7 +79,7 @@ apps/mac/scripts/bundle.sh
 `apps/mac/build/DevPanel.app` 是界面开发包。独立运行所需的完整分发包另用：
 
 ```sh
-VERSION=0.4.3 pnpm release:local
+VERSION=0.4.4 pnpm release:local
 node scripts/release-smoke.mjs
 ```
 

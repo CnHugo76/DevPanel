@@ -4,6 +4,8 @@
 
 DevPanel gives developers and AI agents a shared view of local project processes. The native macOS app and JSON CLI use the same daemon.
 
+v0.4.4 source builds add ⌘K project search, pinned projects, per-service configuration previews, and per-run log search state. The app, CLI, and AI agents use the same project controls. Existing services follow the project by default. You can exclude services such as SSH tunnels. Restarting a project restarts only its running services that follow the project.
+
 The [v0.4.3 release](https://github.com/CnHugo76/DevPanel/releases/tag/v0.4.3) includes a compact overview, local project grouping and ordering, custom service links, and per-run action parameters. The portable Apple Silicon package includes Node, the CLI, and the daemon.
 
 ## Supported capabilities

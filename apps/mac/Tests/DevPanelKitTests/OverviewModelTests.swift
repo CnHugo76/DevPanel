@@ -34,6 +34,8 @@ struct OverviewModelTests {
         daemon.transport.setHandler { r in
             let path = r.url?.path ?? ""
             switch (r.httpMethod ?? "GET", path) {
+            case ("GET", "/api/v1/daemon"):
+                return (200, try projectScopeDaemonInfo())
             case ("GET", "/api/v1/projects/p_ordersvc2a"):
                 configGets.withLock { $0 += 1 }
                 return (200, order)

@@ -7,47 +7,103 @@ struct ServiceNavigator: View {
     let prefs: ViewPreferences
     let query: String
 
+    @State private var expanded = Set<ProjectID>()
+    @State private var collapsed = Set<ProjectID>()
+
     var body: some View {
+        let list = CompactProjectList(sections: prefs.filteredSections(model, query: query), filter: .all,
+            pinnedIDs: prefs.library.pinned)
         ScrollViewReader { proxy in
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            List {
                 let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ForEach(prefs.organization.sections(model.projects, query: query)) { section in
-                    VStack(alignment: .leading, spacing: 8) {
-                        if section.group != nil {
-                            ProjectGroupHeader(organization: prefs.organization, section: section,
-                                               projects: model.projects, searching: searching, compact: true)
-                        }
-                        if section.group == nil || searching || !prefs.organization.isCollapsed(section.id) {
-                            ForEach(section.projects) { item in project(item) }
-                        }
+                if !list.pinned.isEmpty {
+                    Section("已固定") {
+                        ForEach(list.pinned) { item in project(item).id(item.id) }
                     }
-                    .id(section.id)
                 }
-                if query.isEmpty { UngroupedDropArea(organization: prefs.organization, projects: model.projects) }
-            }.padding(12)
-        }.background(Theme.bar)
-        .onChange(of: prefs.organization.revealGeneration) { _, _ in
-            if let id = prefs.organization.revealGroup {
-                Task { @MainActor in
-                    await Task.yield()
-                    proxy.scrollTo(id, anchor: .top)
+                ForEach(list.sections) { section in
+                    if section.group != nil {
+                        ProjectGroupHeader(organization: prefs.organization, section: section,
+                                           projects: model.projects, searching: searching, compact: true)
+                            .id(section.id)
+                    }
+                    if section.group == nil || searching || !prefs.organization.isCollapsed(section.id) {
+                        ForEach(section.projects) { item in project(item).id(item.id) }
+                    }
+                }
+                if !searching && !prefs.organization.groups(in: model.projects).isEmpty {
+                    UngroupedDropArea(organization: prefs.organization, projects: model.projects)
                 }
             }
-        }
+            .listStyle(.sidebar)
+            .onChange(of: model.selectedProjectId, initial: true) { _, id in
+                guard let id else { return }
+                collapsed.remove(id)
+                Task { @MainActor in await Task.yield(); proxy.scrollTo(id) }
+            }
+            .onChange(of: prefs.organization.revealGeneration) { _, _ in
+                if let id = prefs.organization.revealGroup {
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo(id, anchor: .top)
+                    }
+                }
+            }
         }
     }
 
     private func project(_ item: FilteredProject) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let selected = model.selectedProjectId == item.id
+        let open = !collapsed.contains(item.id) && (selected || expanded.contains(item.id) || !query.isEmpty)
+        let scope = ProjectControls(item.project)
+        return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
-                ArrangementHandle(value: .project(item.id), label: "拖动项目 \(item.project.name)")
-                Text(item.project.name).font(.system(size: 11, weight: .semibold)).lineLimit(2)
-                Spacer(minLength: 0)
+                Button {
+                    if open { collapsed.insert(item.id); expanded.remove(item.id) }
+                    else { collapsed.remove(item.id); expanded.insert(item.id) }
+                } label: {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.text2).frame(width: 14, height: 26)
+                }.buttonStyle(.plain).accessibilityLabel(open ? "折叠" : "展开")
+                ArrangementHandle(value: .project(item.id), label: "拖动项目 \(item.project.name)", symbol: "folder.fill")
+                Button {
+                    if item.services.count == 1, let service = item.services.first {
+                        model.openLogs(ServiceRef(item.id, service.id))
+                        collapsed.remove(item.id)
+                    } else if open {
+                        collapsed.insert(item.id)
+                        expanded.remove(item.id)
+                    } else {
+                        collapsed.remove(item.id)
+                        expanded.insert(item.id)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.project.name).font(.body).foregroundStyle(Theme.text)
+                            if let identity = item.project.distinguishingName(in: model.projects) {
+                                Text(identity).font(.caption).foregroundStyle(Theme.text2)
+                            }
+                        }.lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                        Spacer(minLength: 0)
+                        Circle().fill(scope.main.contains(where: { $0.state == .failed || $0.stopTimedOut || $0.currentRun?.ready?.state == .timedOut }) ? Theme.amber :
+                            scope.hasActive ? Theme.green : Theme.text3).frame(width: 6, height: 6)
+                            .accessibilityLabel(scope.status)
+                    }.frame(minHeight: 28).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if open || selected {
+                    Button { model.selectProject(item.id) } label: {
+                        Image(systemName: "wrench.and.screwdriver").foregroundStyle(Theme.text2).frame(width: 20, height: 25)
+                    }.buttonStyle(.plain).help("项目工具").accessibilityLabel("项目工具 " + item.project.name)
+                }
             }
-                .foregroundStyle(Theme.text3).padding(.horizontal, 8)
+                .padding(.horizontal, 1)
+                .background(model.inspectorSelection == .project(item.id) ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .help(item.project.root + "\n" + item.project.id)
-                .contextMenu { ProjectArrangementMenu(organization: prefs.organization, project: item.project, projects: model.projects) }
+                .contextMenu {
+                    Button("项目工具…") { model.selectProject(item.id) }
+                    ProjectArrangementMenu(organization: prefs.organization, project: item.project, projects: model.projects)
+                }
                 .modifier(ArrangementDrop { value, after in
                     switch value {
                     case .project(let id):
@@ -61,17 +117,12 @@ struct ServiceNavigator: View {
                     case .service: return false
                     }
                 })
-            if let instance = item.project.instance {
-                Text(instance.displayText).font(.system(size: 10.5)).foregroundStyle(Theme.accent2)
-                    .lineLimit(2).padding(.horizontal, 8)
-                    .help(instance.displayText + "\n" + item.project.root + "\n" + item.project.id)
-            }
-            Button { model.selectProject(item.project.id) } label: {
-                Label("项目", systemImage: "folder").frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    .background(model.inspectorSelection == .project(item.project.id) ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
-            }.buttonStyle(.plain)
-            ForEach(item.services, id: \.id) { service in
-                ServiceNavigationRow(model: model, project: item.project, service: service)
+            if open {
+                let auxiliary = Set(scope.auxiliary.map(\.id))
+                ForEach(item.services, id: \.id) { service in
+                    ServiceNavigationRow(model: model, project: item.project, service: service,
+                                         independent: auxiliary.contains(service.id)).padding(.leading, 17)
+                }
             }
         }
     }
@@ -81,28 +132,29 @@ private struct ServiceNavigationRow: View {
     let model: AppModel
     let project: ProjectView
     let service: ServiceView
+    let independent: Bool
     @Environment(ProjectOrganization.self) private var organization
     private var ref: ServiceRef { ServiceRef(project.id, service.id) }
 
     var body: some View {
         HStack(spacing: 8) {
-            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)")
-            ServiceIdentityMark(color: Theme.process(ProcessPalette.index(of: service.id, in: project)))
+            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)", symbol: independent ? "link" : "terminal", selected: model.selection == ref)
             Text(service.name).lineLimit(1)
+            if independent { Text("辅助").font(.caption) }
             Spacer(minLength: 0)
         }
-            .font(.system(size: 12.5)).foregroundStyle(Theme.text)
-            .padding(8).contentShape(Rectangle())
-            .background(model.selection == ref ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .onTapGesture { model.select(ref) }
+            .font(.body).foregroundStyle(model.selection == ref ? Color(nsColor: .alternateSelectedControlTextColor) : Theme.text)
+            .padding(.horizontal, 6).padding(.vertical, 6).contentShape(Rectangle())
+            .background(model.selection == ref ? Theme.accent : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .onTapGesture { model.openLogs(ref) }
             .focusable()
-            .onKeyPress(.return) { model.select(ref); return .handled }
-            .onKeyPress(.space) { model.select(ref); return .handled }
+            .onKeyPress(.return) { model.openLogs(ref); return .handled }
+            .onKeyPress(.space) { model.openLogs(ref); return .handled }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(service.name)
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(model.selection == ref ? .isSelected : [])
-            .accessibilityAction { model.select(ref) }
+            .accessibilityAction { model.openLogs(ref) }
             .contextMenu {
                 Button("上移服务") { organization.shiftService(service.id, in: project, down: false) }
                 Button("下移服务") { organization.shiftService(service.id, in: project, down: true) }

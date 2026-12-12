@@ -55,10 +55,12 @@ private struct ViewMenuItems: View {
     var body: some View {
         Button(!controller.model.hasInspectorSelection ? "显示检查器" : "隐藏检查器") { controller.showWindow(); controller.toggleInspector() }
             .keyboardShortcut("i", modifiers: [.option, .command]).disabled(!controller.model.isConnected || controller.model.projects.isEmpty)
-        Button(controller.prefs.detailed ? "切换到总览" : "切换到详情") {
+        Button(controller.model.hasInspectorSelection ? "切换到总览" : "切换到详情") {
             controller.showWindow()
-            controller.prefs.detailed.toggle()
+            controller.toggleInspector()
         }.keyboardShortcut("d", modifiers: [.option, .command])
+        Button("快速定位项目…") { controller.showWindow(); controller.prefs.switchingProject = true }
+            .keyboardShortcut("k").disabled(controller.model.projects.isEmpty)
         Button("搜索") { controller.showWindow(); controller.focusSearch() }.keyboardShortcut("f")
     }
 }

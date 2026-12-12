@@ -327,7 +327,7 @@ export class Manager extends EventEmitter {
   }
   info(): DaemonInfo {
     return {
-      capabilities: ['action-params-v1'],
+      capabilities: ['action-params-v1', 'project-scope-v1'],
       version: VERSION,
       apiVersion: 1,
       pid: process.pid,
@@ -422,6 +422,7 @@ export class Manager extends EventEmitter {
       return {
         id: s.id,
         name: s.name,
+        ...(s.followProject === undefined ? {} : { followProject: s.followProject }),
         hold: this.policies.hold(pid, s.id),
         locked: this.policies.get(pid).lockedServices.includes(s.id),
         state:
@@ -508,6 +509,7 @@ export class Manager extends EventEmitter {
   ): ServiceConfig {
     const expanded = structuredClone(expandService(config, service));
     delete expanded.ready;
+    delete expanded.followProject;
     return {
       ...expanded,
       cwd: resolve(config.root, service.cwd),
@@ -1076,7 +1078,12 @@ export class Manager extends EventEmitter {
         new Set(req.serviceIds).size !== req.serviceIds.length)
     )
       throw new Fault("BAD_REQUEST", "serviceIds 必须是非空且不重复的 ID 数组");
-    const serviceIds = req.serviceIds ?? p.config.services.map((s) => s.id);
+    const serviceIds = req.serviceIds ?? p.config.services
+      .filter(s => s.followProject !== false &&
+        (req.action !== "restart" || this.current(p.id, s.id)?.detail.state === "running"))
+      .map(s => s.id);
+    if (!serviceIds.length)
+      throw new Fault("BAD_REQUEST", req.action === "restart" ? "没有运行中的跟随服务可重启" : "没有跟随项目启停的服务，请明确指定服务");
     for (const sid of serviceIds)
       if (!p.config.services.some((s) => s.id === sid))
         throw new Fault("SERVICE_NOT_FOUND", "服务不存在", 404);

@@ -1,11 +1,12 @@
 import DevPanelKit
 import SwiftUI
 
-/// Window content: custom title bar, disconnected banner, and the main area chosen by connection.
+/// Keep navigation, search and the overview alive when moving into a service.
 struct RootView: View {
     let model: AppModel
     let prefs: ViewPreferences
     @State private var query: String
+    @State private var visibility: NavigationSplitViewVisibility = .all
     /// Add / edit project sheet and remove confirmation (F5).
     @State private var editor: EditorPresenter
     @State private var options: OptionPresenter
@@ -19,33 +20,32 @@ struct RootView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HeaderBar(model: model, prefs: prefs, query: $query)
-                .zIndex(1)
-            if showsStaleState {
-                StaleBanner(connection: model.connection)
-                if model.connection.status == .notRunning {
-                    Button("启动管理服务") { Task { await model.startDaemon() } }
-                        .disabled(model.daemonLaunch == .launching).padding(6)
-                    if case .failed(let message) = model.daemonLaunch {
-                        Text(message).font(.caption).foregroundStyle(Theme.red).padding(.bottom, 6)
-                    }
+        NavigationSplitView(columnVisibility: $visibility) {
+            Group {
+                if model.hasInspectorSelection {
+                    ServiceNavigator(model: model, prefs: prefs, query: query)
+                } else {
+                    ProjectSidebar(model: model, prefs: prefs, query: $query)
                 }
             }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Full-size window content must not let scrolling paint into the title bar.
-                .clipped()
-            if prefs.detailed || (ProcessInfo.processInfo.arguments.contains("--snapshot") &&
-                ProcessInfo.processInfo.arguments.contains("--tool-resources-details")) {
-                ToolResourceBar(model: model)
-            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 218, max: 320)
+            .navigationTitle("DevPanel")
+        } detail: {
+            workspace
+                .navigationTitle(title)
+                .frame(minWidth: 565)
         }
-        .background(Theme.window)
-        .foregroundStyle(Theme.text)
+        .navigationSplitViewStyle(.balanced)
+        .modifier(WorkspaceToolbar(model: model, prefs: prefs, query: $query))
+        .onChange(of: prefs.detailed, initial: true) { _, focused in
+            visibility = focused ? .detailOnly : .all
+        }
+        .onChange(of: visibility) { _, columns in
+            prefs.detailed = columns == .detailOnly
+        }
         .environment(prefs.serviceLinks)
         .environment(prefs.organization)
-        .ignoresSafeArea(.container, edges: .top)
+        .environment(prefs.library)
         .modifier(OptionHost(presenter: options))
         .editorHost(editor)
         .modifier(ActionRunHost(model: model))
@@ -60,7 +60,41 @@ struct RootView: View {
         .alert("操作失败", isPresented: Binding(get: { model.projectInspector.error != nil }, set: { if !$0 { model.projectInspector.error = nil } })) {
             Button("好") { model.projectInspector.error = nil }
         } message: { Text(model.projectInspector.error ?? "") }
-        .onChange(of: editor.revealGeneration) { _, _ in query = "" }
+        .onChange(of: editor.revealGeneration) { _, _ in
+            query = ""
+            model.select(nil)
+        }
+        .onChange(of: model.selectedProjectId) { _, id in
+            if let id { prefs.library.visit(id) }
+        }
+    }
+
+    private var title: String {
+        if let id = model.selectedProjectId, let project = model.project(id) { return project.name }
+        if model.projects.isEmpty { return "DevPanel" }
+        if query.hasPrefix("group:") { return String(query.dropFirst(6)) }
+        return prefs.overviewFilter == .all ? "全部项目" : prefs.overviewFilter.rawValue
+    }
+
+    private var workspace: some View {
+        VStack(spacing: 0) {
+            if showsStaleState {
+                StaleBanner(connection: model.connection)
+                if model.connection.status == .notRunning {
+                    Button("启动管理服务") { Task { await model.startDaemon() } }
+                        .disabled(model.daemonLaunch == .launching).padding(6)
+                    if case .failed(let message) = model.daemonLaunch {
+                        Text(message).font(.caption).foregroundStyle(Theme.red).padding(.bottom, 6)
+                    }
+                }
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if (ProcessInfo.processInfo.arguments.contains("--snapshot") &&
+                ProcessInfo.processInfo.arguments.contains("--tool-resources-details")) {
+                ToolResourceBar(model: model)
+            }
+        }
     }
 
     /// Disconnected after having been connected: keep showing the last known state, greyed.
@@ -88,27 +122,16 @@ struct RootView: View {
         if model.projects.isEmpty {
             EmptyProjectsView()
         } else {
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    let selection = model.selection
-                    Group {
-                        if prefs.detailed {
-                            ServiceNavigator(model: model, prefs: prefs, query: query).frame(width: 220)
-                        } else {
-                            OverviewView(model: model, prefs: prefs, query: query, compact: model.hasInspectorSelection)
-                        }
-                    }
-                    if let selection {
-                        InspectorContainer(
-                            model: model, prefs: prefs, ref: selection,
-                            width: prefs.detailed ? max(0, geo.size.width - 220) : CGFloat(prefs.effectiveInspectorWidth(total: Double(geo.size.width))))
-                    } else if case .project(let id) = model.inspectorSelection, let project = model.project(id) {
-                        InspectorContainer(model: model, prefs: prefs, ref: nil, project: project,
-                            width: prefs.detailed ? max(0, geo.size.width - 220) : CGFloat(prefs.effectiveProjectInspectorWidth(total: Double(geo.size.width))))
-                    } else if prefs.detailed {
-                        Text("选择左侧项目或服务查看详情").foregroundStyle(Theme.text3)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+            ZStack {
+                // Preserve exact scroll position, matching rows and expansion across drill-in.
+                OverviewView(model: model, prefs: prefs, query: query, compact: false)
+                    .opacity(model.hasInspectorSelection ? 0 : 1)
+                    .allowsHitTesting(!model.hasInspectorSelection)
+                    .accessibilityHidden(model.hasInspectorSelection)
+                if model.hasInspectorSelection {
+                    InspectorContainer(model: model, ref: model.selection,
+                        project: model.selectedProjectId.flatMap(model.project))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .environment(\.isStale, stale)
@@ -123,10 +146,8 @@ struct EmptyProjectsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Theme.iconGradient)
-                .frame(width: 56, height: 56)
-                .overlay(Text("D").font(.system(size: 24, weight: .bold)).foregroundStyle(.white))
+            Image(systemName: "folder.badge.plus")
+                .font(.system(size: 46)).symbolRenderingMode(.hierarchical).foregroundStyle(.tint)
                 .padding(.bottom, 14)
             Text(EmptyStateCopy.title)
                 .font(.system(size: 17, weight: .semibold))

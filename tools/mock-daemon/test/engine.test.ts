@@ -61,6 +61,25 @@ describe('config', () => {
 });
 
 describe('operations', () => {
+  it('keeps a running tunnel across project operations and rejects empty targets', async () => {
+    const e = mk(), config = cfg();
+    config.services[1] = { ...config.services[0]!, id: 'ssh', followProject: false };
+    const p = e.seedProject(config, { revision: 1, createdAt: Date.now() });
+    const projectId = p.project.id;
+    e.seedLiveRun(p, 'ssh', { startedAt: Date.now() - 5000 });
+    const original = e.view(p).services[1]!.currentRun!.id;
+    assert.ok(e.daemonInfo().capabilities?.includes('project-scope-v1'));
+    assert.throws(() => e.submit({ projectId, action: 'stop', serviceIds: [] }));
+    assert.throws(() => e.submit({ projectId, action: 'restart' }));
+    for (const action of ['start', 'restart', 'stop']) {
+      const op = await finished(e, e.submit({ projectId, action }, { client: 'ui', agent: null }));
+      assert.deepEqual(op.serviceIds, ['a']);
+      assert.equal(e.view(p).services[1]?.currentRun?.id, original);
+      assert.equal(e.view(p).services[1]?.followProject, false);
+      assert.equal(e.view(p).services[1]?.hold, null);
+    }
+  });
+
   it('project start is partial when one command is missing; start is idempotent', async () => {
     const e = mk();
     const p = e.seedProject(cfg(), { revision: 1, createdAt: Date.now() });
@@ -101,7 +120,8 @@ describe('operations', () => {
     let sv = e.view(p).services[0]!;
     assert.equal(sv.state, 'stopping');
     assert.equal(sv.stopTimedOut, true);
-    const restart = await finished(e, e.submit({ projectId: p.project.id, action: 'restart' }, { client: 'ui', agent: null }));
+    assert.throws(() => e.submit({ projectId: p.project.id, action: 'restart' }));
+    const restart = await finished(e, e.submit({ projectId: p.project.id, action: 'restart', serviceIds: ['a'] }, { client: 'ui', agent: null }));
     assert.equal(restart.results[0]!.outcome, 'failed');
     assert.equal(restart.results[0]!.error?.code, 'STOP_TIMEOUT');
     const force = await finished(e, e.submit({ projectId: p.project.id, action: 'force-stop' }, { client: 'ui', agent: null }));

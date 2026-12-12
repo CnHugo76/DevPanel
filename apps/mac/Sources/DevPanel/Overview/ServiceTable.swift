@@ -58,6 +58,9 @@ struct ServiceRow: View {
     @Environment(\.hoverEnabled) private var hoverEnabled
     @Environment(ServiceLinkPreferences.self) private var links
     @Environment(ProjectOrganization.self) private var organization
+    @Environment(ProjectLibrary.self) private var library
+    @State private var filesPresented = false
+    @State private var savingScope = false
     @State private var hover = false
     @State private var editingLink = false
     @State private var editingPort: Int?
@@ -77,13 +80,9 @@ struct ServiceRow: View {
         .background(selected ? Theme.sel : hover ? Theme.graySoft : .clear)
         .contentShape(Rectangle())
         .onHover { hover = $0 && hoverEnabled }
-        .onTapGesture {
-            // Double-click = "打开日志" (the first click already selected the row).
-            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
-                model.openLogs(ref)
-            } else {
-                model.select(selected ? nil : ref)
-            }
+        .onTapGesture { model.openLogs(ref) }
+        .sheet(isPresented: $filesPresented) {
+            ConfigurationPreview(model: model, project: project, service: service, library: library)
         }
         .contextMenu {
             serviceOrderMenu
@@ -106,28 +105,39 @@ struct ServiceRow: View {
     }
 
     private var compactRow: some View {
-        let metricsBelowName = layout.totalWidth < 650
         let active = service.currentRun != nil
+        let button = ProjectColumns.button(layout.compact)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 " + service.name)
-                Button(service.name) { model.select(ref) }
+            HStack(spacing: 6) {
+                ArrangementHandle(value: .service(project: project.id, service: service.id),
+                    label: "拖动服务 " + service.name, symbol: service.followProject == false ? "link" : "terminal")
+                Button(service.name) { model.openLogs(ref) }
                     .buttonStyle(.plain).lineLimit(1).help(service.name)
                 if service.locked == true { Image(systemName: "lock").help("AI 操作已锁定") }
-                if service.hold != nil { SupervisionNote(model: model, project: project, service: service) }
-                Spacer(minLength: 4)
-                if active && !metricsBelowName { resourceUsage }
+                Spacer(minLength: 0)
+
                 TimeCell(model: model, rules: service.statusRefresh) { now in
                     StatusPill(label: service.status(now: now))
-                }
-                Button("日志") { model.openLogs(ref) }.buttonStyle(.borderless)
+                }.frame(width: ProjectColumns.status, alignment: .leading)
+                if !layout.compact { Color.clear.frame(width: ProjectColumns.profile, height: 1) }
+                Group {
+                    if active, let ports = model.listening(for: service, in: project.id), !ports.isEmpty {
+                        portsCell(PortCell.make(ports, active: true))
+                    } else { Color.clear.frame(height: 1) }
+                }.frame(width: ProjectColumns.web(layout.compact), alignment: .leading).clipped()
+                Button { model.openLogs(ref) } label: {
+                    Image(systemName: "terminal").frame(width: button, height: 28).contentShape(Rectangle())
+                }.buttonStyle(.borderless).foregroundStyle(.secondary).help("打开日志").accessibilityLabel("打开日志")
+                Button { filesPresented = true } label: {
+                    Image(systemName: "doc.text").frame(width: button, height: 28).contentShape(Rectangle())
+                }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .help("查看配置文件").accessibilityLabel("查看 " + service.name + " 配置文件")
                 actionsCell
             }
-            if active && metricsBelowName {
-                resourceUsage.padding(.leading, 28).padding(.bottom, 5)
-            }
+            if active { resourceUsage.padding(.leading, 26).padding(.bottom, 5) }
+            if service.hold != nil { SupervisionNote(model: model, project: project, service: service) }
         }
-        .font(.callout).padding(.leading, 29).padding(.trailing, 10).frame(minHeight: 36)
+        .font(.callout).padding(.leading, 46).frame(minHeight: 32)
     }
 
     private var resourceUsage: some View {
@@ -184,10 +194,13 @@ struct ServiceRow: View {
     private var nameCell: some View {
         let paramChanged = model.hasPendingParams(project.id, service.id)
         return HStack(spacing: 9) {
-            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)")
+            ArrangementHandle(value: .service(project: project.id, service: service.id), label: "拖动服务 \(service.name)", symbol: "terminal")
             ServiceIdentityMark(color: Theme.process(ProcessPalette.index(of: service.id, in: project)))
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
+                if service.followProject == false {
+                    Text("辅助").font(.caption).foregroundStyle(Theme.text2)
+                }
                 if service.locked == true { Image(systemName: "lock.fill").help("已锁定：AI 不能操作此服务") }
                 Text(service.name)
                     .font(.system(size: 13, weight: .medium))
@@ -285,29 +298,25 @@ struct ServiceRow: View {
         let actions = stale ? .none : service.availableActions
         let reason = stale ? Copy.staleReason : nil
         let ids = [service.id]
-        return HStack(spacing: 2) {
+        let button = simple ? ProjectColumns.button(layout.compact) : 26
+        return HStack(spacing: simple ? 6 : 2) {
             if service.availableActions.forceStop {
                 ForceStopButton(enabled: !stale) {
                     forceStop(ForceStopTarget(projectId: project.id, serviceIds: ids))
                 }
-            } else if service.state.isStartable {
-                IconButton(
-                    symbol: "▶", role: .play, size: 26, help: reason ?? "启动", enabled: actions.start,
-                    pending: model.isPending(request(.start))
-                ) { run(.start) }
+                .frame(width: simple ? button * 3 + 12 : nil)
             } else {
-                IconButton(
-                    symbol: "■", role: .stop, size: 26, help: reason ?? "停止", enabled: actions.stop,
-                    pending: model.isPending(request(.stop))
-                ) { run(.stop) }
+                if simple || service.state.isStartable {
+                    IconButton(symbol: "play.fill", role: .play, size: button, help: reason ?? "启动",
+                        enabled: actions.start, pending: model.isPending(request(.start))) { run(.start) }
+                } else {
+                    stopButton(size: button)
+                }
+                IconButton(symbol: "arrow.clockwise", size: button, help: reason ?? "重启",
+                    enabled: actions.restart, pending: model.isPending(request(.restart))) { run(.restart) }
+                if simple { stopButton(size: button) }
             }
-            if !service.availableActions.forceStop {
-                IconButton(
-                    symbol: "↻", size: 26, help: reason ?? "重启", enabled: actions.restart,
-                    pending: model.isPending(request(.restart))
-                ) { run(.restart) }
-            }
-            MoreMenu(size: service.availableActions.forceStop ? 22 : 26) {
+            MoreMenu(size: simple ? 28 : service.availableActions.forceStop ? 22 : 26) {
                 serviceOrderMenu
                 Button("显示详情") { model.select(ref) }
                 Button("打开日志") { model.openLogs(ref) }
@@ -318,8 +327,29 @@ struct ServiceRow: View {
         }
     }
 
+    private func stopButton(size: CGFloat) -> some View {
+        IconButton(symbol: "stop.fill", role: .stop, size: size,
+            help: stale ? Copy.staleReason : "停止", enabled: !stale && service.availableActions.stop,
+            pending: model.isPending(request(.stop))) { run(.stop) }
+    }
+
+    private func setFollowing(_ enabled: Bool) {
+        var ids = Set(ProjectControls(project).main.map(\.id))
+        if enabled { ids.insert(service.id) } else { ids.remove(service.id) }
+        savingScope = true
+        Task {
+            defer { savingScope = false }
+            do { try await model.setProjectScope(project, following: ids) }
+            catch { model.projectInspector.error = error.localizedDescription }
+        }
+    }
+
     private var serviceOrderMenu: some View {
         Group {
+            Toggle("跟随项目启停", isOn: Binding(get: { service.followProject != false }, set: setFollowing))
+                .disabled(stale || savingScope || !model.supportsProjectScope)
+            Button("查看配置文件…") { filesPresented = true }
+            Divider()
             Button("上移服务") { organization.shiftService(service.id, in: project, down: false) }
             Button("下移服务") { organization.shiftService(service.id, in: project, down: true) }
             Divider()

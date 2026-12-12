@@ -100,11 +100,11 @@ public struct LogBuffer: Sendable {
     /// The first `n` entries.
     public func prefix(_ n: Int) -> ArraySlice<LogEntry> { storage[head..<(head + n)] }
 
-    public mutating func reset(_ entries: [LogEntry] = [], hasMoreBefore: Bool = false) {
+    public mutating func reset(_ entries: [LogEntry] = [], hasMoreBefore: Bool = false, hasMoreAfter: Bool = false) {
         storage = Self.normalize(entries)
         head = 0
         self.hasMoreBefore = hasMoreBefore
-        detached = false
+        detached = hasMoreAfter
         droppedFront = 0
         discontinuities = 0
         trimFront()

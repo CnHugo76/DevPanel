@@ -30,10 +30,12 @@ DevPanel 是本机的项目运行面板：常驻的管理服务（daemon）托�
 
 ## 日常操作
 
-1. **查状态**：`devpanel status <project-id> --json`。看每个服务的 `state`、`ready`、`hold`、`locked`、`error` 和 `configChangedSinceStart`。
-2. **启动 / 重启**：`devpanel start|restart <project-id> [--service <id>]... --wait-ready --json`。单服务可省略 `--service`，不带时作用于整个项目。默认等待操作最长 60 秒（`--timeout` 可调）；`--ready-timeout` 单独限制就绪等待，不与 `--no-wait` 同用。已运行服务返回 `already-running`，不会重复启动。停止仍用 `devpanel stop <project-id> [--service <id>]... --json`。
+1. **查状态**：`devpanel status <project-id> --json`。看每个服务的 `followProject`、`state`、`ready`、`hold`、`locked`、`error` 和 `configChangedSinceStart`。
+2. **启动 / 重启**：`devpanel start|restart <project-id> [--service <id>]... --wait-ready --json`。不带 `--service` 时只控制跟随项目的服务（`followProject` 缺省为 true）。项目重启仅重启运行中的跟随服务，未运行的服务用启动。独立服务保持原状态，单独控制时显式传 `--service <id>`。默认等待操作最长 60 秒（`--timeout` 可调）；`--ready-timeout` 单独限制就绪等待，不与 `--no-wait` 同用。已运行服务返回 `already-running`，不会重复启动。停止仍用 `devpanel stop <project-id> [--service <id>]... --json`。
 3. **读启动报告**：检查 `operation.results` 和 `services[]` 的就绪结果、用时与行号/端口，失败目标读附带的 `digest`。`running` 只表示进程存在。退出码 0 仍可能是 `not-configured`：向用户说明尚无就绪依据，不能声称业务可用；需要时按 [配置](references/config.md) 补登记条件。
 4. **资源**：`devpanel stats <project-id> --json`。数值为 `null` 表示未知，不是 0。
+
+项目操作前按用户意图核对范围。只要求启动、停止或重启应用时，保留独立的 SSH 通道等辅助服务，不在等待就绪或重试时补开它们。只重试失败服务时明确指定 ID。未指定目标且没有可操作的跟随服务时会返回 `BAD_REQUEST`，不要退回全选或修改跟随标记。旧版帮助中没有“跟随项目”时，按已确认的服务 ID 逐个显式指定，不能假设整组操作会忽略辅助服务。
 
 读日志优先 `devpanel logs <project-id> --service <id> --digest --json`，或用 `--run <run-id>` 指定运行（与 `--service` 二选一）。摘要包括错误块、重复次数、上下文和省略情况；记下 `lastSeq`，修改并重试后用 `--digest --after-seq <lastSeq>` 读取同一运行的增量，换运行时重新开始。需要原文时用 `--tail <n>`；普通日志也支持 `--after-seq`。`--follow` 是持续流，只在能主动结束时使用。
 
@@ -73,4 +75,4 @@ devpanel param list <project-id> --json
 devpanel param set <project-id> <key> <value> --json
 ```
 
-`param list` 里 `setBy` 为 `user` 的值是用户在面板里改的，只在用户要求时才 `param set` 覆盖它。保存配置不会重启服务：运行中的服务会显示 `configChangedSinceStart: true`，告诉用户需要重启才生效，用户同意后再 `restart`。
+`param list` 里 `setBy` 为 `user` 的值是用户在面板里改的，只在用户要求时才 `param set` 覆盖它。保存配置不会重启服务。启动命令等实际运行参数变化时才提示需要重启，用户同意后再 `restart`。仅调整跟随范围立即影响下次项目操作，保持现有运行。

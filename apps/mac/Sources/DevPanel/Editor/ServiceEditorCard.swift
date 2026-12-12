@@ -51,6 +51,10 @@ struct ServiceEditorCard: View {
                     nameAndId(s)
                     cwdField(s)
                     commandField(s)
+                    Toggle("跟随项目启停", isOn: Binding(
+                        get: { service.wrappedValue.followProject != false },
+                        set: { service.wrappedValue.followProject = $0 }))
+                        .help("取消后只单独控制此服务。适合 SSH 通道等辅助服务。")
                     readiness
                     advanced(s)
                     resolutionLine

@@ -14,9 +14,11 @@ struct ArrangementHandle: View {
     let value: ArrangementDrag
     let label: String
     var symbol = "line.3.horizontal"
+    var selected = false
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 11)).foregroundStyle(Theme.text3)
+            .font(.system(size: symbol == "folder.fill" ? 16 : 12))
+            .foregroundStyle(selected ? Color(nsColor: .alternateSelectedControlTextColor) : symbol == "folder.fill" ? Color(nsColor: .systemCyan) : Theme.text2)
             .frame(width: 20, height: 24).contentShape(Rectangle())
             .onDrag {
                 let data = (try? JSONEncoder().encode(value)) ?? Data()
@@ -74,7 +76,7 @@ struct ProjectGroupHeader: View {
                             .lineLimit(compact ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(1).help(group.name)
                         if !compact {
-                            Text("\(section.members.count) 个项目 · \(section.runningCount) 个服务运行中")
+                            Text("\(section.members.count) 个项目 · \(section.runningCount) 个主服务运行中")
                                 .font(.system(size: 11)).foregroundStyle(Theme.text3).lineLimit(1)
                         }
                         Spacer(minLength: 0)

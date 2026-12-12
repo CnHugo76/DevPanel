@@ -17,6 +17,8 @@ AI agents register, start, and query projects through the CLI. You inspect, adju
 
 The detailed development guides, demo instructions, and agent skill are currently written in Simplified Chinese. Issues and pull requests are welcome in English or Chinese.
 
+In [v0.4.4 source builds](https://github.com/CnHugo76/DevPanel/tree/v0.4.4), press ⌘K to find a project, control its services in one click, and preview configuration files. Exclude SSH tunnels from project controls to keep them running across restarts.
+
 [Download v0.4.3 for Apple Silicon](https://github.com/CnHugo76/DevPanel/releases/tag/v0.4.3) · macOS 14+ · [Quick start](docs/quickstart.md)
 
 ![25-second DevPanel demo: CLI startup, readiness and ports, log search, run history, and stopping from the native app](docs/images/devpanel-demo.gif)
@@ -79,7 +81,7 @@ apps/mac/scripts/bundle.sh
 `apps/mac/build/DevPanel.app` is an app bundle for UI development. To build the complete standalone distribution instead, run the following in the same terminal:
 
 ```sh
-VERSION=0.4.3 pnpm release:local
+VERSION=0.4.4 pnpm release:local
 node scripts/release-smoke.mjs
 ```
 

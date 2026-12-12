@@ -93,7 +93,7 @@ public struct FilteredProject: Sendable, Equatable, Identifiable {
 public enum OverviewFilter {
     /// Instance filters keep independent project identities and registration order.
     /// A matching project shows all its services; otherwise only matching services.
-    public static func apply(_ projects: [ProjectView], query: String) -> [FilteredProject] {
+    public static func apply(_ projects: [ProjectView], query: String, aliases: [ProjectID: String] = [:], ports: (ProjectView, ServiceView) -> [Int] = { _, _ in [] }) -> [FilteredProject] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return projects.map { FilteredProject(project: $0, services: $0.services) } }
         let scoped = String(query.drop(while: { $0.isWhitespace }))
@@ -110,10 +110,15 @@ public enum OverviewFilter {
             s.range(of: q, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
         }
         return projects.compactMap { p in
-            if [p.name, p.id, p.root, p.instance?.group ?? "", p.instance?.name ?? ""].contains(where: matches) {
+            if [p.name, p.id, p.root, aliases[p.id] ?? "", p.instance?.group ?? "", p.instance?.name ?? ""].contains(where: matches) {
                 return FilteredProject(project: p, services: p.services)
             }
-            let services = p.services.filter { matches($0.name) }
+            let servicePort = Int(q.hasPrefix(":") ? String(q.dropFirst()) : q)
+            let services = p.services.filter { service in
+                if matches(service.name) || matches(service.id) { return true }
+                if let servicePort { return ports(p, service).contains(servicePort) }
+                return false
+            }
             return services.isEmpty ? nil : FilteredProject(project: p, services: services)
         }
     }

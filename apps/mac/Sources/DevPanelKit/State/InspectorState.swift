@@ -46,6 +46,13 @@ public enum InspectorTab: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+public struct LogBookmark: Sendable, Equatable {
+    public let seq: Int
+    /// nil centers an error. Otherwise restore the top line at this vertical offset.
+    public let offset: Double?
+    public init(seq: Int, offset: Double? = nil) { self.seq = seq; self.offset = offset }
+}
+
 /// View state of the inspector that outlives a single SwiftUI view: selected tab, the run
 /// picked in the log view, fetched run lists / details, the log session and its search.
 /// Owned by `AppModel` (`model.inspector`); actions live in `AppModel+Inspector.swift`.
@@ -68,6 +75,36 @@ public final class InspectorState {
     public let logs: LogSession
     public let search: LogSearchModel
     public var retainedSearch: RetainedLogSearchTarget?
+
+    // Keep recent searches in memory only. A new run starts with a clean search.
+    @ObservationIgnored private var positions: [(LogTarget, LogBookmark)] = []
+    public func bookmark(for target: LogTarget) -> LogBookmark? {
+        positions.first(where: { $0.0 == target })?.1
+    }
+    public func remember(_ position: LogBookmark?, for target: LogTarget) {
+        positions.removeAll { $0.0 == target }
+        if let position {
+            positions.insert((target, position), at: 0)
+            if positions.count > 24 { positions.removeLast() }
+        }
+    }
+
+    @ObservationIgnored private var queries: [(LogTarget, String)] = []
+    func pointLogs(at target: LogTarget?) {
+        guard target != logs.target else { return }
+        if let old = logs.target {
+            queries.removeAll { $0.0 == old }
+            if !search.query.isEmpty {
+                queries.insert((old, search.query), at: 0)
+                if queries.count > 24 { queries.removeLast() }
+            }
+        }
+        search.setQuery("")
+        logs.open(target, around: target.flatMap { bookmark(for: $0)?.seq })
+        if let target, let previous = queries.first(where: { $0.0 == target }) {
+            search.setQuery(previous.1)
+        }
+    }
 
     @ObservationIgnored var runLoads: Set<ServiceRef> = []
     @ObservationIgnored var detailLoads: Set<RunID> = []

@@ -332,6 +332,7 @@ struct AppModelTests {
     func perform() async throws {
         let created = try Fixture.data("recorded/operation-created.json")
         daemon.transport.setHandler { r in
+            if r.url?.path == "/api/v1/daemon" { return (200, try projectScopeDaemonInfo()) }
             // Since F2 the model also fetches each project's config after the snapshot.
             if r.httpMethod == "GET" { return (404, Data(#"{"error":{"code":"PROJECT_NOT_FOUND","message":"x"}}"#.utf8)) }
             #expect(r.url?.path == "/api/v1/operations")

@@ -32,7 +32,7 @@ struct OverviewProblemSheet: View {
                     canOpenLog: model.runs(for: problem.ref).contains { $0.id == digest.runId },
                     openLog: {
                         dismiss()
-                        model.showRunLog(digest.runId, of: problem.ref)
+                        model.openDiagnosis(problem.ref, digest: digest)
                     })
             } else {
                 VStack(alignment: .leading, spacing: 14) {

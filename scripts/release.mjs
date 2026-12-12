@@ -10,7 +10,7 @@ import { sourceProvenance } from './release-provenance.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = sourceProvenance(root);
-const version = process.env.VERSION ?? '0.4.3';
+const version = process.env.VERSION ?? '0.4.4';
 if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) throw Error('VERSION 格式无效');
 if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch)) throw Error('仅在 macOS arm64/x64 本机打包');
 const output = resolve(process.argv[2] ?? join(root, '.devpanel-dev/codex/v04/release'));

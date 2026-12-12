@@ -192,6 +192,7 @@ public struct RunDetail: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct ServiceView: Codable, Hashable, Sendable, Identifiable {
+    public var followProject: Bool? = nil
     public var hold: ServiceHold? = nil
     public var locked: Bool? = nil
     public var id: ServiceID

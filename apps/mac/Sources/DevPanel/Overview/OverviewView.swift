@@ -9,95 +9,69 @@ struct OverviewView: View {
     let compact: Bool
 
     @Environment(EditorPresenter.self) private var editor: EditorPresenter?
-    @State private var filter: OverviewStateFilter = .all
     @State private var forceStop: ForceStopTarget?
     @State private var diagnosis: OverviewDiagnosis?
+    @State private var rowWidth: CGFloat = 0
 
     var body: some View {
-        let sections = prefs.organization.sections(model.projects, query: query)
-        let list = CompactProjectList(sections: sections, filter: filter)
+        let sections = prefs.filteredSections(model, query: query)
+        let list = CompactProjectList(sections: sections, filter: prefs.overviewFilter,
+            pinnedIDs: prefs.library.pinned, isAcknowledged: prefs.isAcknowledged)
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let revealMatches = searching || prefs.overviewFilter != .all
         GeometryReader { geo in
-            let width = min(960, max(0, geo.size.width - (compact ? 28 : 64)))
-            let layout = ColumnLayout.make(tableWidth: max(0, width - 24), compact: compact)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if !list.attention.isEmpty {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                heading("需要处理", count: list.attention.count)
-                                ForEach(list.attention) { item in
-                                    row(item, layout: layout, problem: item.firstProblem)
-                                        .background(Theme.amberSoft.opacity(0.45))
-                                        .background(Theme.card)
-                                        .overlay(alignment: .leading) { Rectangle().fill(Theme.amber).frame(width: 3) }
-                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.amber.opacity(0.32)))
-                                        .id(item.id)
+            let width = max(0, geo.size.width - 50)
+            let layout = ColumnLayout.make(tableWidth: width, compact: compact)
+            VStack(spacing: 0) {
+                ProjectColumnHeadings(compact: layout.compact)
+                    .padding(.leading, 22)
+                    .padding(.trailing, rowWidth > 0 ? max(0, geo.size.width - 22 - rowWidth) : 22)
+                Divider()
+                ScrollViewReader { proxy in
+                    List {
+                        ForEach(list.pinned) { item in
+                            row(item, layout: layout, problems: list.problems[item.id] ?? [])
+                        }
+                        ForEach(list.sections) { section in
+                            if section.group != nil {
+                                ProjectGroupHeader(organization: prefs.organization, section: section,
+                                    projects: model.projects, searching: revealMatches)
+                                    .id(section.id)
+                            }
+                            if section.group == nil || revealMatches || !prefs.organization.isCollapsed(section.id) {
+                                ForEach(section.projects) { item in
+                                    row(item, layout: layout, problems: list.problems[item.id] ?? [])
+                                }
+                                if section.group != nil && section.members.isEmpty {
+                                    Text("可拖入项目或在分组菜单中添加成员")
+                                        .font(.callout).foregroundStyle(.secondary).padding(8)
                                 }
                             }
                         }
-                        if sections.isEmpty {
-                            Text(EmptyStateCopy.noMatch(query)).foregroundStyle(Theme.text3)
-                        } else {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    heading(list.attention.isEmpty ? "项目" : "其他项目", count: list.otherCount)
-                                    Spacer()
-                                    Picker("筛选项目状态", selection: $filter) {
-                                        ForEach(OverviewStateFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                                    }.labelsHidden().fixedSize().controlSize(.small)
-                                }
-                                LazyVStack(spacing: 0) {
-                                    ForEach(list.sections) { section in
-                                        if section.id != list.sections.first?.id { Divider() }
-                                        if section.group != nil {
-                                            ProjectGroupHeader(organization: prefs.organization, section: section,
-                                                projects: model.projects, searching: searching)
-                                                .padding(.horizontal, 12).background(Theme.card2)
-                                                .id(section.id)
-                                        }
-                                        if section.group == nil || searching || !prefs.organization.isCollapsed(section.id) {
-                                            ForEach(section.projects) { item in
-                                                if section.group != nil { Divider() }
-                                                row(item, layout: layout).id(item.id)
-                                            }
-                                            if section.group != nil && section.members.isEmpty {
-                                                Text("可拖入项目或在分组菜单中添加成员")
-                                                    .font(.callout).foregroundStyle(Theme.text3).padding(8)
-                                            }
-                                        }
-                                    }
-                                    if list.otherCount == 0 && list.sections.isEmpty {
-                                        Text("没有符合此状态的项目").font(.callout).foregroundStyle(Theme.text3).padding(14)
-                                    }
-                                }
-                                .background(Theme.card)
-                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
-                            }
-                        }
-                        if !searching && !prefs.organization.groups(in: model.projects).isEmpty {
+                        if !revealMatches && !prefs.organization.groups(in: model.projects).isEmpty {
                             UngroupedDropArea(organization: prefs.organization, projects: model.projects)
                         }
                     }
-                    .frame(width: width, alignment: .leading)
-                    .padding(.vertical, compact ? 14 : 22)
-                    .frame(maxWidth: .infinity)
-                }
-                .onChange(of: editor?.revealGeneration) { _, _ in
-                    guard let id = editor?.revealProject else { return }
-                    filter = .all
-                    prefs.setCollapsed(id, false)
-                    if let p = model.project(id), let g = prefs.organization.groupID(for: p), prefs.organization.isCollapsed(g) {
-                        prefs.organization.toggleCollapsed(g)
+                    .listStyle(.inset(alternatesRowBackgrounds: list.otherCount + list.pinned.count >= 8))
+                    .environment(\.defaultMinListRowHeight, 32)
+                    .overlay {
+                        if list.pinned.isEmpty && list.sections.isEmpty {
+                            ContentUnavailableView(sections.isEmpty ? EmptyStateCopy.noMatch(query) : "没有符合此状态的项目",
+                                                   systemImage: "magnifyingglass")
+                        }
                     }
-                    Task { @MainActor in await Task.yield(); proxy.scrollTo(id, anchor: .top) }
-                }
-                .onChange(of: prefs.organization.revealGeneration) { _, _ in
-                    guard let id = prefs.organization.revealGroup else { return }
-                    filter = .all
-                    Task { @MainActor in await Task.yield(); proxy.scrollTo(id, anchor: .top) }
+                    .onChange(of: editor?.revealGeneration) { _, _ in
+                        if let id = editor?.revealProject, let p = model.project(id) { prefs.reveal(p) }
+                    }
+                    .onChange(of: prefs.locateGeneration) { _, _ in
+                        guard let id = prefs.locateProject else { return }
+                        Task { @MainActor in await Task.yield(); proxy.scrollTo(id, anchor: .top) }
+                    }
+                    .onChange(of: prefs.organization.revealGeneration) { _, _ in
+                        guard let id = prefs.organization.revealGroup else { return }
+                        prefs.overviewFilter = .all
+                        Task { @MainActor in await Task.yield(); proxy.scrollTo(id, anchor: .top) }
+                    }
                 }
             }
         }
@@ -105,17 +79,45 @@ struct OverviewView: View {
         .forceStopConfirmation(model: model, target: $forceStop)
     }
 
-    private func heading(_ text: String, count: Int) -> some View {
-        HStack(spacing: 7) {
-            Text(text).font(.system(size: 14, weight: .semibold))
-            Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2)
-                .padding(.horizontal, 5).background(Theme.graySoft, in: RoundedRectangle(cornerRadius: 4))
-        }.frame(minHeight: 24)
-    }
-
-    private func row(_ item: FilteredProject, layout: ColumnLayout, problem: OverviewProblem? = nil) -> some View {
+    private func row(_ item: FilteredProject, layout: ColumnLayout, problems: [OverviewProblem] = []) -> some View {
         CompactProjectRow(model: model, prefs: prefs, item: item, search: query.trimmingCharacters(in: .whitespacesAndNewlines),
-                          layout: layout, problem: problem, forceStop: { forceStop = $0 }, diagnose: { diagnosis = $0 })
+                          layout: layout, problems: problems, forceStop: { forceStop = $0 }, diagnose: { diagnosis = $0 })
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                // The system reserves space for a legacy scrollbar only when needed.
+                if width > 0 { rowWidth = width }
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
+            .listRowSeparator(.hidden)
+            .id(item.id)
+    }
+}
+
+/// Center the symbols and labels in the same columns at every sidebar width.
+enum ProjectColumns {
+    static let status: CGFloat = 144
+    static let profile: CGFloat = 84
+    static func web(_ compact: Bool) -> CGFloat { compact ? 66 : 94 }
+    static func button(_ compact: Bool) -> CGFloat { compact ? 28 : 36 }
+}
+
+private struct ProjectColumnHeadings: View {
+    let compact: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("项目").padding(.leading, 22).frame(maxWidth: .infinity, alignment: .leading)
+            Text("应用状态").frame(width: ProjectColumns.status, alignment: .leading)
+            if !compact {
+                Text("下次启动").frame(width: ProjectColumns.profile, alignment: .leading)
+            }
+            Text("访问").frame(width: ProjectColumns.web(compact), alignment: .leading)
+            ForEach(["日志", "配置", "启动", "重启", "停止"], id: \.self) { name in
+                Text(name).frame(width: ProjectColumns.button(compact))
+            }
+            Color.clear.frame(width: 28, height: 1)
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        .lineLimit(1)
+        .frame(height: 28)
     }
 }
 
@@ -158,13 +160,14 @@ struct ResultBar: View {
             .background(c.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(c.border))
             .accessibilityElement(children: .combine)
+            .padding(.horizontal, 12).padding(.bottom, 6)
         }
     }
 
     private var summary: OperationSummary? {
         if let error = result.error { return .rejected(error) }
         guard let op = model.finishedOperation(for: project.id) else { return nil }
-        return op.summary { id in project.service(id)?.name ?? id }
+        return op.overviewSummary(in: project)
     }
 
     private func itemsText(_ s: OperationSummary) -> String {
@@ -234,5 +237,14 @@ struct FlowLayout: Layout {
     private func itemSize(_ subview: LayoutSubview, width: CGFloat) -> CGSize {
         let ideal = subview.sizeThatFits(.unspecified)
         return subview.sizeThatFits(ProposedViewSize(width: min(ideal.width, width), height: nil))
+    }
+}
+
+extension ViewPreferences {
+    func filteredSections(_ model: AppModel, query: String) -> [ProjectSection] {
+        organization.sections(model.projects, query: query, aliases: library.aliases) { project, service in
+            ServiceLinkSuggestions.ports(listening: model.listening(for: service, in: project.id),
+                config: model.serviceConfig(project.id, service.id), params: model.params(project.id))
+        }
     }
 }

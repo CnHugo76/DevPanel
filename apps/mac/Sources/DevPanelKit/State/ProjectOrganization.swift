@@ -12,7 +12,7 @@ public struct ProjectSection: Identifiable, Sendable {
     public var projects: [FilteredProject]
     /// Includes hidden services when searching.
     public var members: [ProjectView]
-    public var runningCount: Int { members.reduce(0) { $0 + $1.runningCount } }
+    public var runningCount: Int { members.reduce(0) { $0 + ProjectControls($1).running } }
     public var problemCount: Int {
         members.flatMap(\.services).filter {
             $0.state == .failed || $0.state == .unknown || $0.stopTimedOut
@@ -64,7 +64,7 @@ public final class ProjectOrganization {
 
     public static func projectSectionID(_ id: ProjectID) -> String { "project:" + id }
 
-    public func sections(_ projects: [ProjectView], query: String = "") -> [ProjectSection] {
+    public func sections(_ projects: [ProjectView], query: String = "", aliases: [ProjectID: String] = [:], ports: (ProjectView, ServiceView) -> [Int] = { _, _ in [] }) -> [ProjectSection] {
         let groups = groups(in: projects)
         let names = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.name) })
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,7 +79,7 @@ public final class ProjectOrganization {
             let groupMatches = Set(groups.filter {
                 !q.isEmpty && $0.name.range(of: q, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
             }.map(\.id))
-            let matches = Dictionary(uniqueKeysWithValues: OverviewFilter.apply(projects, query: q).map { ($0.id, $0) })
+            let matches = Dictionary(uniqueKeysWithValues: OverviewFilter.apply(projects, query: q, aliases: aliases, ports: ports).map { ($0.id, $0) })
             filtered = projects.compactMap { p in
                 if let id = groupID(for: p), groupMatches.contains(id) { return FilteredProject(project: p, services: p.services) }
                 return matches[p.id]

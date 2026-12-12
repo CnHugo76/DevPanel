@@ -7,6 +7,9 @@ public struct OverviewProblem: Equatable, Identifiable, Sendable {
     public let isFailure: Bool
     public let summary: String
     public let runID: RunID?
+    /// Identifies one terminal failure, including rejected starts without a failed run.
+    let failureKey: String?
+    public var canAcknowledge: Bool { failureKey != nil }
     public var id: ServiceRef { ref }
 
     public init?(projectID: ProjectID, service: ServiceView) {
@@ -28,6 +31,11 @@ public struct OverviewProblem: Equatable, Identifiable, Sendable {
             runID = service.currentRun?.id
         } else {
             return nil
+        }
+        if isFailure, service.currentRun == nil, !service.stopTimedOut {
+            failureKey = runID.map { "run:" + $0 } ?? service.stateSince.map { "since:" + $0 }
+        } else {
+            failureKey = nil
         }
     }
 

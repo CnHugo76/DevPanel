@@ -11,7 +11,6 @@ struct ProjectInspectorView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(project.name).font(.system(size: 15, weight: .semibold))
                     if project.instance != nil {
                         ProjectIdentityCaption(project: project)
                     } else {
@@ -20,15 +19,16 @@ struct ProjectInspectorView: View {
                 }
                 Spacer()
                 Button("编辑…") { editor?.edit(project.id) }.disabled(!model.isConnected)
-                IconButton(symbol: "✕", help: "关闭项目详情") { model.select(nil); model.syncLogSession() }
             }.padding(14)
-            HStack(spacing: 16) {
-                ForEach(model.projectTabs(project.id)) { item in
-                    Button(item.title) { model.projectInspector.tabs[project.id] = item; model.syncLogSession() }
-                        .buttonStyle(.plain).foregroundStyle(tab == item ? Theme.accent2 : Theme.text2)
-                        .padding(.bottom, 8).overlay(alignment: .bottom) { Rectangle().fill(tab == item ? Theme.accent : .clear).frame(height: 2) }
-                }
-            }.padding(.horizontal, 14)
+            Picker("项目详情", selection: Binding(get: { tab }, set: {
+                model.projectInspector.tabs[project.id] = $0
+                model.syncLogSession()
+            })) {
+                ForEach(model.projectTabs(project.id)) { item in Text(item.title).tag(item) }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .frame(maxWidth: 520).frame(maxWidth: .infinity)
+            .padding(.horizontal, 14).padding(.bottom, 10)
             Divider()
             switch tab {
             case .activity: ActivityTab(model: model, project: project)
@@ -57,8 +57,10 @@ struct QuickActionsTab: View {
                     }
                 }.frame(maxHeight: 220)
                 Divider()
-                if let ref = model.selectedTaskRef {
+                if let ref = model.selectedTaskRef, model.viewedRunId(for: ref) != nil {
                     TaskOutput(model: model, project: project, ref: ref)
+                } else {
+                    Spacer(minLength: 0)
                 }
             }
         }

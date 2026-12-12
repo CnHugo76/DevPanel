@@ -72,6 +72,7 @@ public struct ServiceDraft: Identifiable, Hashable, Sendable {
     public var readyContainsText: String = ""
     public var readyPortText: String = ""
     public var readyTimeoutText: String = ""
+    public var followProject: Bool?
     public var stopTimeoutText: String
 
     public init(
@@ -192,6 +193,7 @@ public struct ProjectDraft: Hashable, Sendable {
                 commandText: form?.script ?? ShellWords.join(s.command), viaShell: form != nil,
                 shell: form?.shell ?? ShellWords.defaultShell, shellFlag: form?.flag ?? ShellWords.defaultShellFlag,
                 env: Self.rows(s.env), stopTimeoutText: s.stopTimeoutSec.map(String.init) ?? "")
+            draft.followProject = s.followProject
             if let ready = s.ready {
                 draft.readyKind = ready.check.kind.rawValue
                 draft.readyContainsText = ready.check.contains?.joined(separator: "\n") ?? ""
@@ -284,6 +286,7 @@ public struct ProjectDraft: Hashable, Sendable {
             }
             let cwd = s.cwd.trimmingCharacters(in: .whitespaces)
             var service = ServiceConfig(id: id, name: serviceName, cwd: cwd.isEmpty ? "." : cwd, command: argv)
+            service.followProject = s.followProject
             // A stored secret can only be kept under the same service ID.
             service.env = Self.buildEnv(
                 s.env, at: "\(at).env", sameScope: s.origId == nil || s.origId == id, mode: mode, errors: &errors)

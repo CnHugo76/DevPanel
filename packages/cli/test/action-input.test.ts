@@ -60,6 +60,9 @@ test('CLI capability guard blocks POST to old daemon; stdin carries typed overri
   await assert.rejects(promisify(execFile)(process.execPath, [cli, 'action', 'run', 'p', 'deploy', '--params', '{"backup":false}', '--json'], { env }), (error: any) => {
     assert.equal(error.code, 2); assert.match(JSON.parse(error.stdout).error.message, /不支持操作参数/); return true;
   });
+  await assert.rejects(promisify(execFile)(process.execPath, [cli, 'restart', 'p', '--json'], { env }), (error: any) => {
+    assert.equal(error.code, 2); assert.match(JSON.parse(error.stdout).error.message, /不支持项目启停范围/); return true;
+  });
   assert.ok(requests.every(r => r.method === 'GET'));
   capable = true;
   await new Promise<void>((done, reject) => {

@@ -228,6 +228,8 @@ export function validate(
         issue(`${p}.id`, "服务 ID 无效或重复");
       if (typeof s.id === "string") seen.add(s.id);
       if (!str(s.name)) issue(`${p}.name`, "请输入服务名称");
+      if (s.followProject !== undefined && (scope !== "services" || typeof s.followProject !== "boolean"))
+        issue(`${p}.followProject`, "跟随项目启停仅适用于长期服务，必须是布尔值");
       if (!str(s.cwd)) issue(`${p}.cwd`, "请输入工作目录");
       if (
         s.stopTimeoutSec !== undefined &&

@@ -108,6 +108,8 @@ export interface ParamReference {
 }
 
 export interface ServiceConfig {
+  /** v1.7-A. Defaults to true. False excludes this service from project operations. */
+  followProject?: boolean;
   id: ServiceId;
   name: string;
   /** Relative to the project root ("." allowed) or absolute. */
@@ -280,6 +282,8 @@ export interface ProcessInfo {
 }
 
 export interface ServiceView {
+  /** v1.7-A. Same default and meaning as ServiceConfig.followProject. */
+  followProject?: boolean;
   id: ServiceId;
   name: string;
   state: ServiceState;
@@ -406,7 +410,7 @@ export type ActionKind = 'start' | 'stop' | 'restart' | 'force-stop';
 
 export interface ActionRequest {
   projectId: ProjectId;
-  /** Omitted = every service of the project (config order). */
+  /** Omitted = following services in config order (restart: only running ones). Explicit IDs include independent services. */
   serviceIds?: ServiceId[];
   action: ActionKind;
   /** v1.3-D. cli only (ignored for ui): start/restart past a hold; never past a lock. */

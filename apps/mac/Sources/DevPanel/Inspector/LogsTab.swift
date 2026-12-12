@@ -60,8 +60,8 @@ struct LogsTab: View {
             else { footer(onTarget: onTarget, live: live) }
         }
         .onChange(of: app?.logFocus) { _, _ in searchFocused = true }
-        .onChange(of: viewedId) { _, _ in
-            follow = true
+        .onChange(of: viewedId, initial: true) { _, id in
+            follow = id.flatMap { model.inspector.bookmark(for: LogTarget(owner: ref, runId: $0)) } == nil
             session.markSeen()
             cancelAuxiliaryWork()
             toast = nil
@@ -78,46 +78,38 @@ struct LogsTab: View {
     // MARK: Toolbar
 
     private func toolbar(runs: [LogRun], viewedId: RunID?, hasLines: Bool) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                if !runs.isEmpty {
-                    RunPicker(model: model, ref: ref, runs: runs, viewedId: viewedId, currentId: currentRunId)
-                }
-                Spacer(minLength: 0)
-                if diagnosticLoading { ProgressView().controlSize(.mini) }
-                Menu("排障") {
-                    Button("复制排障信息") { if let viewedId { diagnose(.copyReport, runId: viewedId) } }
-                    Button("查看错误上下文") { if let viewedId { diagnose(.showError, runId: viewedId) } }
-                    Button("复制日志摘要") { if let viewedId { diagnose(.copyDigest, runId: viewedId) } }
-                }
-                .fixedSize().disabled(viewedId == nil || model.client == nil || diagnosticLoading)
+        HStack(spacing: 7) {
+            if !runs.isEmpty {
+                RunPicker(model: model, ref: ref, runs: runs, viewedId: viewedId, currentId: currentRunId)
+            }
+            searchField
+            Toggle("跟随", isOn: Binding(
+                get: { follow && !session.buffer.detached },
+                set: { if $0 { jumpToLatest() } else { follow = false } }
+            )).toggleStyle(.button).controlSize(.small).fixedSize()
+                .help("新日志到达时滚动到底部")
+                .disabled(runs.first { $0.id == viewedId }?.endedAt != nil || viewedId == nil)
+            IconButton(symbol: "doc.on.doc", size: 26, help: "复制选区或全部已加载日志", enabled: hasLines) { copyLines() }
+            if diagnosticLoading { ProgressView().controlSize(.mini) }
+            Menu("排障") {
+                Button("查看错误上下文") { if let viewedId { diagnose(.showError, runId: viewedId) } }
+                Button("复制排障信息") { if let viewedId { diagnose(.copyReport, runId: viewedId) } }
+                Button("复制日志摘要") { if let viewedId { diagnose(.copyDigest, runId: viewedId) } }
+                Divider()
                 Button("搜索保留日志…") {
                     if let viewedId { model.inspector.retainedSearch = RetainedLogSearchTarget(runId: viewedId, query: search.query) }
                 }
-                .fixedSize().disabled(viewedId == nil || model.client == nil)
             }
-            HStack(spacing: 6) {
-                searchField
-                ToggleChip(title: "跟随", on: follow && !session.buffer.detached, help: "新日志到达时滚动到底部") {
-                    if follow { follow = false } else { jumpToLatest() }
-                }
-                .disabled(runs.first { $0.id == viewedId }?.endedAt != nil || viewedId == nil)
-                ToggleChip(title: "精简", on: model.inspector.compactPrefixes, help: "精简 Java 日志前缀：保留时间、级别、类名和正文；关闭查看完整前缀") {
-                    model.inspector.compactPrefixes.toggle()
-                }
-                ToggleChip(title: "折叠", on: model.inspector.foldStacks, help: "折叠连续堆栈；关闭可展开全部原文") {
-                    model.inspector.foldStacks.toggle()
-                }
-                ToggleChip(title: "↩︎", on: model.inspector.wrap, help: "自动换行") {
-                    model.inspector.wrap.toggle()
-                }
-                IconButton(symbol: "⧉", size: 26, help: "复制：有选区时复制选区，否则复制已加载的全部", enabled: hasLines) {
-                    copyLines()
-                }
+            .controlSize(.small).fixedSize().disabled(viewedId == nil || model.client == nil || diagnosticLoading)
+            MoreMenu(help: "日志显示") {
+                @Bindable var inspector = model.inspector
+                Toggle("精简 Java 日志前缀", isOn: $inspector.compactPrefixes)
+                Toggle("折叠连续堆栈", isOn: $inspector.foldStacks)
+                Toggle("自动换行", isOn: $inspector.wrap)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
@@ -180,14 +172,8 @@ struct LogsTab: View {
 
     private var searchField: some View {
         HStack(spacing: 5) {
-            if search.query.isEmpty {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.text3)
-            }
             TextField("搜索已加载的日志", text: Binding(get: { search.query }, set: { search.setQuery($0) }))
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
                 .onKeyPress(.return, phases: .down) { press in
                     jump(press.modifiers.contains(.shift) ? -1 : 1)
@@ -214,14 +200,8 @@ struct LogsTab: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .frame(minWidth: 120, maxWidth: .infinity)
-        .frame(height: 26)
+        .frame(minWidth: 100, maxWidth: .infinity)
         .layoutPriority(1)
-        .background(Theme.graySoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(searchFocused ? Theme.accent : Theme.line))
     }
 
     private func navButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
@@ -269,20 +249,24 @@ struct LogsTab: View {
             emptyView(empty)
         } else if !onTarget || count == 0 {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        } else if let target = session.target {
             LogTextView(
                 buffer: session.buffer, epoch: session.epoch, revision: session.revision,
                 compactPrefixes: model.inspector.compactPrefixes, foldStacks: model.inspector.foldStacks, wrap: model.inspector.wrap, follow: follow && !session.buffer.detached,
                 matches: search.matches, currentMatch: search.current, searchVersion: search.version,
                 controller: controller,
+                bookmark: model.inspector.bookmark(for: target),
+                onLeave: { model.inspector.remember($0, for: target) },
                 onUserScroll: { atBottom in
+                    guard session.target == target else { return }
                     follow = atBottom
                     if atBottom {
                         session.markSeen()
                         if session.buffer.detached { Task { await session.loadNewer() } }
                     }
                 },
-                onNearTop: { Task { await session.loadOlder() } })
+                onNearTop: { Task { if session.target == target { await session.loadOlder() } } })
+            .id(target)
             .overlay(alignment: .bottom) { newLinesPill }
         }
     }
@@ -382,6 +366,7 @@ struct LogsTab: View {
     }
 
     private func jumpToLatest() {
+        if let target = session.target { model.inspector.remember(nil, for: target) }
         if session.buffer.detached { session.reloadTail() }
         follow = true
         session.markSeen()
@@ -420,56 +405,16 @@ struct RunPicker: View {
 
     var body: some View {
         let now = model.displayNow(Date())
-        HStack(spacing: 0) {
+        Picker("选择运行", selection: Binding(get: { viewedId }, set: { id in
+            if let id { model.chooseRun(id, for: ref) }
+        })) {
             ForEach(Array(runs.enumerated()), id: \.element.id) { index, run in
-                let on = run.id == viewedId
                 let isCurrent = run.id == currentId
-                if index > 0 { Rectangle().fill(Theme.line2).frame(width: 1) }
-                Button {
-                    model.chooseRun(run.id, for: ref)
-                } label: {
-                    Text(RunLabels.title(index: index, isCurrent: isCurrent))
-                        .font(.system(size: 12))
-                        .foregroundStyle(on ? Theme.accent2 : Theme.text2)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(on ? Theme.accentSoft : .clear)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(RunLabels.title(index: index, isCurrent: isCurrent) + " · " + run.rangeText(now: now) + (isCurrent ? "" : " · " + run.stateText))
+                let title = RunLabels.title(index: index, isCurrent: isCurrent)
+                Text(title).tag(Optional(run.id))
+                    .help(title + " · " + run.rangeText(now: now) + (isCurrent ? "" : " · " + run.stateText))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line2))
-        .fixedSize()
-    }
-}
-
-/// A small on/off text button (mockup `.tbtn`).
-struct ToggleChip: View {
-    let title: String
-    let on: Bool
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(on ? Theme.accent2 : Theme.text2)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(on ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(on ? Theme.accent.opacity(0.45) : Theme.line2))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
     }
 }

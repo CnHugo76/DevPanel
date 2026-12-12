@@ -10,7 +10,11 @@ import SwiftUI
 /// Recording permission). The window is never shown to the user (alpha 0, ignores the mouse).
 ///
 /// Options:
-///   --select <projectId>/<serviceId>   open the inspector on that service (compact overview)
+///   --select <projectId>/<serviceId>   open the service workspace
+///   --pin <projectId>                  pin a project for the snapshot only
+///   --preview-scope <projectId>        show the project scope editor without saving
+///   --preview-switcher                 show the project switcher
+///   --preview-config                   show a fixture file inside DEVPANEL_HOME for --select
 ///   --appearance light|dark            default: the system appearance
 ///   --size <w>x<h>                     window size in points, default 1180x760
 ///   --perform <action>:<projectId>[/<serviceId>]
@@ -74,6 +78,9 @@ enum Snapshot {
         let model = AppModel(environment: .live(home: home))
         let prefs = ViewPreferences(defaults: nil)
         prefs.detailed = AppSnapshot.value("--layout", arguments) == "detail"
+        for i in arguments.indices where arguments[i] == "--pin" && i + 1 < arguments.count {
+            prefs.library.togglePin(arguments[i + 1])
+        }
         for i in arguments.indices where arguments[i] == "--collapse" && i + 1 < arguments.count {
             prefs.setCollapsed(arguments[i + 1], true)
         }
@@ -196,6 +203,7 @@ enum Snapshot {
         do {
             try OverviewSnapshot.scroll(arguments, window: renderWindow)
             try? await Task.sleep(for: .milliseconds(200))
+            try await OverviewSnapshot.verifyReturn(arguments, window: renderWindow, model: model)
             try render(renderWindow, to: options.output)
         } catch {
             err("snapshot: \(error.localizedDescription)")
@@ -234,18 +242,22 @@ enum Snapshot {
             contentRect: NSRect(origin: .zero, size: options.size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        MainWindowChrome.apply(to: window)
+        window.title = "DevPanel"
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
-        if let dark = options.dark { window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+        if let dark = options.dark {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.appearance = NSApp.appearance
+        }
         let root = SnapshotRoot(model: model, prefs: prefs, query: options.query, editor: presenter, options: optionPresenter)
             .modifier(AppBehaviorHost(controller: appController))
-            .frame(width: options.size.width, height: options.size.height)
             .tint(Theme.accent)
             .environment(\.hoverEnabled, false)
             .environment(\.inlineSheets, true)
-        let host = NSHostingView(rootView: root)
-        host.frame = NSRect(origin: .zero, size: options.size)
-        window.contentView = host
+            .environment(\.appearsActive, true)
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = []
+        window.contentViewController = host
         window.setContentSize(options.size)
         window.alphaValue = 0
         window.ignoresMouseEvents = true
@@ -265,10 +277,57 @@ enum Snapshot {
             throw SnapshotError("无法创建位图")
         }
         view.cacheDisplay(in: bounds, to: rep)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            renderSidebar(in: view, into: rep)
+        }
+        #endif
         guard let png = rep.representation(using: .png, properties: [:]) else { throw SnapshotError("PNG 编码失败") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try png.write(to: url)
     }
+
+    #if compiler(>=6.2)
+    /// Glass is composited by WindowServer, leaving a transparent hole in cacheDisplay.
+    /// Draw the sidebar's own content behind that hole, with an opaque system backdrop.
+    /// This keeps the snapshot offscreen and never reads the desktop or other windows.
+    @available(macOS 26, *)
+    private static func renderSidebar(in frame: NSView, into image: NSBitmapImageRep) {
+        func findSidebar(_ view: NSView) -> NSView? {
+            guard !view.isHidden, view.bounds.height >= frame.bounds.height * 0.75 else { return nil }
+            if let glass = view as? NSGlassEffectView { return glass.contentView }
+            for child in view.subviews {
+                if let sidebar = findSidebar(child) { return sidebar }
+            }
+            return nil
+        }
+        func findList(_ view: NSView) -> NSView? {
+            if let scroll = view as? NSScrollView { return scroll.documentView }
+            for child in view.subviews {
+                if let found = findList(child) { return found }
+            }
+            return nil
+        }
+        guard let sidebar = findSidebar(frame), let list = findList(sidebar),
+              let content = list.bitmapImageRepForCachingDisplay(in: list.visibleRect),
+              let context = NSGraphicsContext(bitmapImageRep: image) else { return }
+        let rect = sidebar.convert(sidebar.bounds, to: frame)
+        let appearance = list.appearance
+        list.appearance = frame.effectiveAppearance
+        defer { list.appearance = appearance }
+        list.cacheDisplay(in: list.visibleRect, to: content)
+        let canvas = context.cgContext
+        canvas.saveGState()
+        defer { canvas.restoreGState() }
+        canvas.setBlendMode(.destinationOver)
+        if let cgImage = content.cgImage { canvas.draw(cgImage, in: list.convert(list.visibleRect, to: frame)) }
+        frame.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let background = NSColor.windowBackgroundColor.blended(withFraction: 0.045, of: .labelColor)
+            canvas.setFillColor((background ?? .windowBackgroundColor).cgColor)
+            canvas.fill(rect)
+        }
+    }
+    #endif
 
     private static func waitUntil(_ deadline: Date, _ condition: () -> Bool) async {
         while !condition(), Date() < deadline {
@@ -355,6 +414,25 @@ private struct SnapshotRoot: View {
 
     var body: some View {
         RootView(model: model, prefs: prefs, initialQuery: query, editor: editor, options: options)
+            .overlay {
+                if CommandLine.arguments.contains("--preview-switcher") {
+                    Color.black.opacity(0.18)
+                    ProjectSwitcher(model: model, prefs: prefs) { _ in }
+                        .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 10)).shadow(radius: 12)
+                } else if let id = AppSnapshot.value("--preview-scope", CommandLine.arguments),
+                          let project = model.project(id) {
+                    Color.black.opacity(0.18)
+                    ProjectScopeSheet(model: model, project: project)
+                        .background(Theme.card).clipShape(RoundedRectangle(cornerRadius: 10)).shadow(radius: 12)
+                } else if CommandLine.arguments.contains("--preview-config"), let home = ProcessInfo.processInfo.environment["DEVPANEL_HOME"],
+                   !home.isEmpty, let ref = model.selection, let project = model.project(ref.projectId),
+                   let service = project.service(ref.serviceId),
+                   URL(fileURLWithPath: project.root).resolvingSymlinksInPath().path.hasPrefix(URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/") {
+                    Color.black.opacity(0.18)
+                    ConfigurationPreview(model: model, project: project, service: service, library: prefs.library)
+                        .clipShape(RoundedRectangle(cornerRadius: 10)).shadow(radius: 12)
+                }
+            }
     }
 }
 

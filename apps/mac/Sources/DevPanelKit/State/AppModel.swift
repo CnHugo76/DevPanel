@@ -437,7 +437,13 @@ public final class AppModel {
     public func hasPendingAction(projectId: ProjectID, serviceId: ServiceID? = nil) -> Bool {
         inflight.contains { key, id in
             guard key.projectId == projectId else { return false }
-            if let serviceId, let ids = key.serviceIds, !ids.contains(serviceId) { return false }
+            if let serviceId {
+                if let ids = key.serviceIds ?? id.flatMap({ operations[$0]?.serviceIds }) {
+                    if !ids.contains(serviceId) { return false }
+                } else if project(projectId)?.service(serviceId)?.followProject == false {
+                    return false
+                }
+            }
             guard let id else { return true }
             return !(operations[id]?.isFinished ?? false)
         }

@@ -10,6 +10,18 @@ export async function requireActionParams(): Promise<void> {
   const info = await api<DaemonInfo>('/daemon');
   if (!info.capabilities?.includes('action-params-v1')) throw invalid('管理服务不支持操作参数，请先升级管理服务');
 }
+export async function requireProjectScope(): Promise<void> {
+  const info = await api<DaemonInfo>('/daemon');
+  if (!info.capabilities?.includes('project-scope-v1'))
+    throw invalid('管理服务不支持项目启停范围，请先升级管理服务。单独控制服务可使用 --service <id>');
+}
+
+export async function requireConfigCapabilities(config: unknown): Promise<void> {
+  if (hasActionParams(config)) await requireActionParams();
+  if (config && typeof config === 'object' && 'services' in config && Array.isArray(config.services)
+      && config.services.some(s => s?.followProject !== undefined)) await requireProjectScope();
+}
+
 export async function readActionParams(json?: string, file?: string): Promise<Record<string, ActionParamValue> | undefined> {
   if (json !== undefined && file !== undefined) throw invalid('--params 与 --params-file 不能同时使用');
   if (json === undefined && file === undefined) return undefined;

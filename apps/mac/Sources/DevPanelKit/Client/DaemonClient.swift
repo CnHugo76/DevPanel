@@ -39,8 +39,19 @@ public struct DaemonClient: Sendable {
 
     // MARK: - Config & projects
 
-    public func validate(_ config: ProjectConfig) async throws -> ValidateResult {
+    private func requireConfigCapabilities(_ config: ProjectConfig) async throws {
         if config.actions?.contains(where: { $0.params?.isEmpty == false }) == true { try await requireActionParameters() }
+        if config.services.contains(where: { $0.followProject != nil }) { try await requireProjectScope() }
+    }
+
+    private func requireProjectScope() async throws {
+        guard try await daemonInfo().capabilities?.contains("project-scope-v1") == true else {
+            throw ApiError(code: .badRequest, message: "管理服务不支持项目启停范围，请先升级管理服务。")
+        }
+    }
+
+    public func validate(_ config: ProjectConfig) async throws -> ValidateResult {
+        try await requireConfigCapabilities(config)
         return try await send(.post, ["config", "validate"], body: config)
     }
 
@@ -49,7 +60,7 @@ public struct DaemonClient: Sendable {
     }
 
     public func register(_ config: RegisterRequest) async throws -> RegisterResponse {
-        if config.actions?.contains(where: { $0.params?.isEmpty == false }) == true { try await requireActionParameters() }
+        try await requireConfigCapabilities(config)
         return try await send(.post, ["projects"], body: config)
     }
 
@@ -58,7 +69,7 @@ public struct DaemonClient: Sendable {
     }
 
     public func update(_ id: ProjectID, _ request: UpdateRequest) async throws -> UpdateResponse {
-        if request.config.actions?.contains(where: { $0.params?.isEmpty == false }) == true { try await requireActionParameters() }
+        try await requireConfigCapabilities(request.config)
         return try await send(.put, ["projects", id], body: request)
     }
 
@@ -199,7 +210,8 @@ public struct DaemonClient: Sendable {
     // MARK: - Operations
 
     public func createOperation(_ request: ActionRequest) async throws -> Operation {
-        try await send(.post, ["operations"], body: request)
+        if request.serviceIds == nil { try await requireProjectScope() }
+        return try await send(.post, ["operations"], body: request)
     }
 
     public func operation(_ id: OperationID) async throws -> Operation {

@@ -35,6 +35,18 @@ extension AppModel {
         chooseRun(runId, for: ref)
     }
 
+    /// A diagnosis remains attached to the failed run, even if a restart makes it historical.
+    public func openDiagnosis(_ ref: ServiceRef, digest: LogDigest) {
+        guard runs(for: ref).contains(where: { $0.id == digest.runId }) else { return }
+        let target = LogTarget(projectId: ref.projectId, serviceId: ref.serviceId, runId: digest.runId)
+        if let first = digest.blocks.first(where: { $0.kind == .error }) {
+            inspector.remember(LogBookmark(seq: first.firstSeq), for: target)
+        }
+        inspector.runChoice[ref] = digest.runId
+        openLogs(ref)
+        syncLogSession()
+    }
+
     // MARK: Runs
 
     /// `runsKeptPerService` (3 unless the daemon says otherwise).
@@ -87,10 +99,10 @@ extension AppModel {
             return self.client
         }
         if let ref = selection, inspector.tab != .maven && inspector.tab != .git, let runId = viewedRunId(for: ref) {
-            logs.open(LogTarget(projectId: ref.projectId, serviceId: ref.serviceId, runId: runId))
+            inspector.pointLogs(at: LogTarget(projectId: ref.projectId, serviceId: ref.serviceId, runId: runId))
         } else if let ref = selectedTaskRef, let runId = viewedRunId(for: ref) {
-            logs.open(LogTarget(task: ref, runId: runId))
-        } else { logs.open(nil) }
+            inspector.pointLogs(at: LogTarget(task: ref, runId: runId))
+        } else { inspector.pointLogs(at: nil) }
     }
 
     /// `GET …/services/:id/runs`; responses for another service are dropped.

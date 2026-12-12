@@ -345,7 +345,7 @@ export async function startServer(
           try { await manager.stopAllTasks(); }
           catch (error) { manager.shuttingDown = false; throw error; }
           const ops = active.map((p) =>
-            manager.submit({ projectId: p.id, action: "stop" }, actor, true),
+            manager.submit({ projectId: p.id, action: "stop", serviceIds: p.config.services.map(s => s.id) }, actor, true),
           );
           for (const op of ops) while (!terminal(op)) await sleep(25);
           const failed = ops.find((op) => op.state !== "succeeded");

@@ -24,6 +24,7 @@ struct WorkIdentityTests {
 
     @Test func taskQueryRetainsCursorWithoutAttributionHeaders() async throws {
         let transport = FakeTransport { request in
+            if request.url?.path == "/api/v1/daemon" { return (200, try projectScopeDaemonInfo()) }
             if request.url?.path.hasSuffix("/activity") == true { return (200, Data(#"{"entries":[],"hasMore":false}"#.utf8)) }
             return (202, try Fixture.data("recorded/operation-created.json"))
         }
